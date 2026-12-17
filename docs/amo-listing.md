@@ -1,7 +1,7 @@
 # AMO listing kit
 
 Copy-paste content for the [addons.mozilla.org (AMO) developer hub](https://addons.mozilla.org/developers/).
-Everything here matches version 1.0.0 of the extension.
+Everything here matches version 1.0.1 of the extension.
 
 ## At a glance
 
@@ -9,7 +9,7 @@ Everything here matches version 1.0.0 of the extension.
 | --- | --- |
 | Add-on name | `MediaHarbor – Video Downloader` |
 | Add-on ID (already in `manifest.json`) | `mediaharbor@users.noreply.github.com` — permanent, do not change it after the first submission |
-| Version | `1.0.0` |
+| Version | `1.0.1` |
 | License | MIT License |
 | Primary category | **Download Management** |
 | Secondary category | **Photos, Music & Videos** |
@@ -21,7 +21,7 @@ Everything here matches version 1.0.0 of the extension.
 | Source code / license link | `https://github.com/Ferhan-Hacisalihoglu/VideoDownloader` |
 | Data collection | None — `data_collection_permissions.required = ["none"]` is already declared in the manifest |
 | Compatibility | Firefox 142+ on desktop (Windows, macOS, Linux) |
-| Required add-on file | `web-ext-artifacts/mediaharbor-1.0.0.zip` (from `npm run build`) |
+| Required add-on file | `web-ext-artifacts/mediaharbor-1.0.1.zip` (from `npm run build`) |
 
 ## Screenshots (upload in this order)
 
@@ -58,10 +58,11 @@ MediaHarbor is a free, open-source Firefox extension that finds videos, audio fi
 
 ### What it does
 
-- Detects HTML5 video and audio players, direct media files (MP4, WebM, MOV, MKV, MP3, M4A, OGG, FLAC…) and HLS playlists (.m3u8).
+- Detects HTML5 video and audio players (including players inside iframes and open shadow roots), direct media files (MP4, WebM, MOV, MKV, MP3, M4A, OGG, FLAC…), and HLS playlists (.m3u8, or playlists recognized by content even when served under another extension or content type such as .txt / text/plain).
 - Lets you pick the resolution and bitrate from HLS master playlists.
-- Downloads HLS streams itself: segments are fetched in parallel, AES-128 encrypted streams are decrypted and the result is saved as one .ts (MPEG-TS) or .mp4 (fMP4) file. EXT-X-BYTERANGE and EXT-X-MAP init segments are supported.
-- Saves direct files through Firefox's download manager with clean names (page title + resolution), duplicate-name handling and optional "always ask where to save".
+- Downloads HLS streams itself: segments are fetched in parallel, AES-128 encrypted streams are decrypted and the result is saved as one .ts (MPEG-TS) or .mp4 (fMP4) file. EXT-X-BYTERANGE and EXT-X-MAP init segments are supported. Separate audio renditions (EXT-X-MEDIA:TYPE=AUDIO) are downloaded and muxed with the video into a single MPEG-TS program.
+- When the extension fetches playlists, keys or segments itself, it forwards the URL of the page or embed frame where the media was found as the HTTP Referer header, so CDNs with hotlink protection work. Requests made by the web page itself are never modified.
+- Saves direct files through Firefox's download manager with clean names (page title + resolution), duplicate-name handling, the frame URL as Referer and optional "always ask where to save".
 - Shows a download manager in the popup with progress, cancel and dismiss. Downloads keep running after the popup is closed.
 - Remembers detected media per tab and shows a badge with the number of items found.
 - Two interface languages: English and Turkish.
@@ -75,10 +76,11 @@ MediaHarbor is a free, open-source Firefox extension that finds videos, audio fi
 
 ### Limitations
 
-- There is no ffmpeg/WebAssembly muxer: HLS audio renditions that are served as a separate playlist and DASH streams are not downloaded or merged.
+- Separate audio is merged for MPEG-TS streams only: fMP4 streams with a separate audio playlist are refused with an "unsupported" message, and DASH streams are not downloaded.
 - MPEG-TS playlists are saved as .ts, not .mp4 (they play in VLC, mpv, ffmpeg and most players).
 - Very long HLS videos are assembled in memory, so they can be slow or fail on low-RAM systems.
-- Sites that require special headers, obfuscated manifests or signature deciphering (for example YouTube) are not specifically supported.
+- DRM-protected and live streams are refused by design.
+- Sites that require custom headers or tokens beyond the page Referer, obfuscated manifests, anti-automation checks or signature deciphering (for example YouTube) are not supported; there is no site-specific bypass logic.
 
 ### Responsible use
 
@@ -94,10 +96,11 @@ MediaHarbor, ziyaret ettiğiniz web sayfalarındaki video, ses dosyaları ve HLS
 
 ### Neler yapar?
 
-- HTML5 video ve ses oynatıcılarını, doğrudan medya dosyalarını (MP4, WebM, MOV, MKV, MP3, M4A, OGG, FLAC…) ve HLS oynatma listelerini (.m3u8) algılar.
+- HTML5 video ve ses oynatıcılarını (iframe'ler ve açık shadow DOM içindekiler dahil), doğrudan medya dosyalarını (MP4, WebM, MOV, MKV, MP3, M4A, OGG, FLAC…) ve HLS oynatma listelerini (.m3u8; ayrıca .txt / text/plain gibi başka bir uzantı veya içerik türüyle sunulan listeleri içeriğinden tanır) algılar.
 - HLS ana oynatma listelerindeki çözünürlük ve bit hızı seçeneklerinden seçim yapmanızı sağlar.
-- HLS yayınlarını kendisi indirir: parçalar paralel olarak alınır, AES-128 şifreli yayınların şifresi çözülür ve sonuç tek bir .ts (MPEG-TS) veya .mp4 (fMP4) dosyası olarak kaydedilir. EXT-X-BYTERANGE ve EXT-X-MAP başlangıç parçaları desteklenir.
-- Doğrudan dosyaları Firefox'un indirme yöneticisiyle kaydeder: sayfa başlığı ve çözünürlükten oluşan temiz dosya adları, aynı ada sahip dosyalarda çakışma yönetimi ve isteğe bağlı "her zaman nereye kaydedileceğini sor".
+- HLS yayınlarını kendisi indirir: parçalar paralel olarak alınır, AES-128 şifreli yayınların şifresi çözülür ve sonuç tek bir .ts (MPEG-TS) veya .mp4 (fMP4) dosyası olarak kaydedilir. EXT-X-BYTERANGE ve EXT-X-MAP başlangıç parçaları desteklenir. Ayrı ses akışları (EXT-X-MEDIA:TYPE=AUDIO) indirilip video ile tek bir MPEG-TS programında birleştirilir.
+- Eklenti oynatma listesi, anahtar veya parçaları kendisi alırken medyanın bulunduğu sayfanın ya da gömülü çerçevenin URL'sini HTTP Referer başlığı olarak gönderir; böylece hotlink korumalı CDN'ler çalışır. Web sayfasının kendi istekleri hiçbir zaman değiştirilmez.
+- Doğrudan dosyaları Firefox'un indirme yöneticisiyle kaydeder: sayfa başlığı ve çözünürlükten oluşan temiz dosya adları, aynı ada sahip dosyalarda çakışma yönetimi, çerçeve URL'sinin Referer olarak kullanılması ve isteğe bağlı "her zaman nereye kaydedileceğini sor".
 - Pop-up içinde ilerleme, iptal ve kaldırma seçenekleriyle bir indirme yöneticisi gösterir. Pop-up kapansa bile indirmeler arka planda sürer.
 - Sekme başına algılanan medyayı hatırlar ve araç çubuğu simgesinde bulunan öğe sayısını rozet olarak gösterir.
 - İki arayüz dili: İngilizce ve Türkçe.
@@ -111,10 +114,11 @@ MediaHarbor, ziyaret ettiğiniz web sayfalarındaki video, ses dosyaları ve HLS
 
 ### Sınırlamalar
 
-- ffmpeg/WebAssembly muxer yoktur: ayrı bir oynatma listesi olarak sunulan HLS ses akışları ve DASH yayınları indirilmez veya birleştirilmez.
+- Ayrı ses birleştirme yalnızca MPEG-TS akışlarında yapılır: ayrı ses oynatma listesi olan fMP4 akışları "desteklenmiyor" mesajıyla reddedilir, DASH yayınları indirilmez.
 - MPEG-TS oynatma listeleri .mp4 değil .ts olarak kaydedilir (VLC, mpv, ffmpeg ve çoğu oynatıcıda açılır).
 - Çok uzun HLS videoları bellekte birleştirilir; bu nedenle yavaş olabilir veya düşük RAM'li sistemlerde başarısız olabilir.
-- Özel başlıklar, gizlenmiş manifestler veya imza çözme gerektiren siteler (örneğin YouTube) özel olarak desteklenmez.
+- DRM korumalı ve canlı yayınlar tasarım gereği reddedilir.
+- Sayfa Referer'ı dışında özel başlık veya token isteyen, gizlenmiş manifest, bot/otomasyon engeli veya imza çözme kullanan siteler (örneğin YouTube) desteklenmez; siteye özel engel aşma mantığı yoktur.
 
 ### Sorumlu kullanım
 
@@ -131,14 +135,15 @@ MediaHarbor özgün bir projedir; herhangi bir ticari indirici eklentisiyle bağ
 Thanks for reviewing MediaHarbor! This is a free, open-source (MIT) Firefox extension that detects media on web pages and downloads it locally. It is plain, unminified JavaScript built directly from the repository source: no bundler, no transpiler, no minification and no remote code. Source code: https://github.com/Ferhan-Hacisalihoglu/VideoDownloader
 
 WHAT IT DOES
-The extension lists <video>/<audio> sources, direct media files (video/audio responses), HLS playlists (.m3u8) and DASH manifests (.mpd) for the current tab. Users can download direct files and HLS streams (including AES-128 encrypted, fMP4 and byte-range playlists) with a built-in local HLS downloader. DRM-protected streams and live HLS streams are refused; DASH is listed for reference only.
+The extension lists <video>/<audio> sources (in the page and its iframes, including open shadow roots), direct media files (video/audio responses, including extension-less XHR media), HLS playlists (.m3u8 or playlists sniffed as #EXTM3U when served with a misleading content type) and DASH manifests (.mpd or sniffed <MPD) for the current tab. Users can download direct files and HLS streams (including AES-128 encrypted, fMP4 and byte-range playlists) with a built-in local HLS downloader. Separate MPEG-TS audio renditions (EXT-X-MEDIA:TYPE=AUDIO) are downloaded and muxed with the video variant into one TS program by the extension's own muxer (lib/ts.js); fMP4 streams with separate audio are refused as unsupported. DRM-protected streams and live HLS streams are refused; DASH is listed for reference only.
 
 PERMISSIONS
 - downloads: saves detected files through Firefox's download manager (direct URLs and finished HLS blobs).
 - storage: storage.local keeps three user settings (showAudio, minSizeKB, saveAs); storage.session keeps the per-tab detection list while Firefox is running.
-- webRequest: read-only observation in onHeadersReceived for request types media, xmlhttprequest and other. It never blocks, redirects or modifies requests. It reads Content-Type, Content-Length, Content-Range and the response URL only to classify media files and playlists and to show their size.
-- <all_urls>: media and playlists can be hosted on any domain, and the HLS downloader fetches playlists, segments and AES-128 keys from the same servers the page already uses.
-- content_scripts on http/https pages: reads src/currentSrc, videoWidth/videoHeight and duration from <video>/<audio> elements (including open shadow roots) and skips EME/DRM players via mediaKeys. It does not read page text or cookies.
+- webRequest: observation in onHeadersReceived for request types media, xmlhttprequest, other and object. Reads Content-Type, Content-Length, Content-Range and the response URL only to classify media files and playlists and to show their size. It never blocks or redirects page requests.
+- webRequestBlocking: a single blocking webRequest.onBeforeSendHeaders listener (required by Firefox for blocking listeners). It only acts on HTTP requests initiated by the extension itself (tabId -1 / moz-extension origin) and adds the URL of the page or embed frame where the detected media was found as the Referer header; some CDNs refuse playlist/segment/key requests without it. Requests from web pages (tabId >= 0) or other origins are returned untouched; nothing is cancelled, blocked or redirected, and no other header is read or changed.
+- <all_urls>: media and playlists can be hosted on any domain, the content script runs on http/https pages and their frames, and the HLS downloader fetches playlists, segments, audio renditions and AES-128 keys from the same servers the page already uses.
+- content_scripts on http/https pages, all_frames + match_about_blank: reads src/currentSrc, videoWidth/videoHeight and duration from <video>/<audio> elements (including open shadow roots) and reports the frame URL so the Referer is correct; it skips EME/DRM players via mediaKeys. It does not read page text or cookies.
 
 PRIVACY
 - Manifest declares browser_specific_settings.gecko.data_collection_permissions.required = ["none"]. There is no analytics, no telemetry, no remote code, no eval and no inline script.
@@ -151,12 +156,13 @@ HOW TO TEST
 3. DRM: on a DRM-protected page (for example a subscription video service) the stream is either not listed or marked DRM, and the Download button is hidden.
 4. Live: a live HLS playlist without #EXT-X-ENDLIST is marked LIVE and has no Download button.
 5. Options: about:addons -> MediaHarbor -> Settings; toggle "Show audio files", set a minimum file size, or enable "Always ask where to save".
+6. Referer / separate audio fixtures can be reproduced locally with npm test: the integration server has a Referer-protected, text/plain playlist behind an iframe-style page URL with two EXT-X-MEDIA audio renditions; the job must pick the default rendition and mux it into one TS file.
 
 AUTOMATED TESTS (reproducible locally)
-The repository's npm test suite runs the background script against a mocked WebExtension API and a local HTTP server. It downloads and decrypts an AES-128 encrypted HLS stream, handles EXT-X-BYTERANGE and fMP4 EXT-X-MAP init segments, verifies quality selection and cancellation, and checks that DRM and live streams are refused. It also validates both locales and all UI message keys.
+The repository's npm test suite (51 tests) runs the background script against a mocked WebExtension API and a local HTTP server. It downloads and decrypts an AES-128 encrypted HLS stream, handles EXT-X-BYTERANGE and fMP4 EXT-X-MAP init segments, verifies quality selection and cancellation, checks that DRM and live streams are refused, sniffs a mislabeled playlist, verifies that Referer is injected only into the extension's own fetches, muxes a separate-audio TS stream (checking PAT/PMT, PID remapping and PTS/DTS interleaving), tests iframe/top-frame and bfcache handling, and validates both locales and all UI message keys. The MPEG-TS muxer and M3U8/URL helpers have their own unit tests.
 
 NOTES
 - DRM circumvention and live-stream recording are intentionally not implemented; DRM and live streams are refused and clearly labelled in the UI.
 - The store screenshots were rendered from the extension's own popup and options UI with fictional demo data (script: scripts/make-screenshots.mjs).
-- No special headers, signature tricks or site-specific bypasses are used. Sites that require them (e.g. YouTube) are not specifically supported.
+- No signature tricks or site-specific bypasses are used. The only request modification is adding the page/frame Referer to the extension's own fetches; sites that require more (custom tokens, obfuscated manifests, anti-automation checks, e.g. YouTube) are not specifically supported.
 ```

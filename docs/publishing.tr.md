@@ -44,11 +44,11 @@ AMO imzalama API'si yalnızca **AMO'da zaten var olan bir eklentinin yeni sürü
 npm ci
 npm test
 npm run lint
-npm run build        # -> web-ext-artifacts/mediaharbor-1.0.0.zip
+npm run build        # -> web-ext-artifacts/mediaharbor-1.0.1.zip
 ```
 
 1. <https://addons.mozilla.org/developers/> adresinde oturum açın ve **Submit a New Add-on** seçin.
-2. **On this site** seçeneğiyle `web-ext-artifacts/mediaharbor-1.0.0.zip` dosyasını yükleyin.
+2. **On this site** seçeneğiyle `web-ext-artifacts/mediaharbor-1.0.1.zip` dosyasını yükleyin.
 3. Kanalı seçin:
    - **Listed** — incelemeden sonra Firefox Eklentileri'nde herkese açık (önerilen).
    - **Unlisted** — kendi dağıtımınız için imzalı XPI; sonradan listeleme de isteyebilirsiniz.
@@ -64,10 +64,10 @@ npm run build        # -> web-ext-artifacts/mediaharbor-1.0.0.zip
 5. İncelemeye gönderin.
    - **Listed**: inceleme birkaç saatten birkaç güne sürebilir. Onaylandığında veya inceleyicinin sorusu olduğunda e-posta gelir.
    - **Unlisted**: genellikle birkaç dakika içinde otomatik imzalanır.
-   - Kaynak kodu yüklemesi **gerekmez**: paket küçültülmemiş ve depoyla birebir aynı. İnceleyici isterse `v1.0.0` etiketinin GitHub bağlantısını verin.
+   - Kaynak kodu yüklemesi **gerekmez**: paket küçültülmemiş ve depoyla birebir aynı. İnceleyici isterse `v1.0.1` etiketinin GitHub bağlantısını verin.
    - Veri toplama onayı manifestteki beyandan (`none`) üretilir; "veri toplanmıyor" seçeneklerini işaretleyin.
 
-> **İpucu:** `v1.0.0` etiketini göndermek (5. adım) ile AMO gönderimini istediğiniz sırada yapabilirsiniz. Eklenti veya sürüm AMO'da yoksa imzalama işi bir notla atlanır ve GitHub Release yine oluşturulur; böylece mükerrer gönderim olmaz.
+> **İpucu:** `v1.0.1` etiketini göndermek (5. adım) ile AMO gönderimini istediğiniz sırada yapabilirsiniz. Eklenti veya sürüm AMO'da yoksa imzalama işi bir notla atlanır ve GitHub Release yine oluşturulur; böylece mükerrer gönderim olmaz.
 
 ## 3. Onaydan sonra
 

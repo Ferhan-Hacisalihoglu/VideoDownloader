@@ -18,6 +18,7 @@ const env = {
   listeners: {
     message: [],
     headers: [],
+    beforeSendHeaders: [],
     downloadChanged: [],
     tabUpdated: [],
     tabRemoved: [],
@@ -61,6 +62,13 @@ const browser = {
         env.headerFilter = filter;
       },
     },
+    onBeforeSendHeaders: {
+      addListener: (fn, filter, extra) => {
+        env.listeners.beforeSendHeaders.push(fn);
+        env.beforeSendHeadersFilter = filter;
+        env.beforeSendHeadersExtra = extra;
+      },
+    },
   },
   downloads: {
     download: async (opts) => {
@@ -95,9 +103,49 @@ const browser = {
 };
 
 globalThis.browser = browser;
+
+/*
+ * Simulate Firefox's blocking webRequest.onBeforeSendHeaders: every fetch()
+ * made by the background script passes through the registered listener before
+ * it reaches the (local) HTTP server, so Referer forwarding is exercised for
+ * real. Node's fetch does not run extension listeners by itself.
+ */
+const realFetch = globalThis.fetch;
+const fetchLog = [];
+globalThis.fetch = async (input, init = {}) => {
+  const url = typeof input === 'string' ? input : input && input.url ? input.url : String(input);
+  let options = init || {};
+  let referer = null;
+  if (/^https?:\/\//i.test(url)) {
+    const headers = new Headers(options.headers || {});
+    const list = [];
+    headers.forEach((value, name) => list.push({ name, value }));
+    const res = beforeSendHeaders({
+      url,
+      tabId: -1,
+      type: 'xmlhttprequest',
+      originUrl: 'moz-extension://test/_generated_background_page.html',
+      requestHeaders: list,
+    });
+    if (res && Array.isArray(res.requestHeaders)) {
+      const out = {};
+      for (const hh of res.requestHeaders) {
+        out[hh.name] = String(hh.value);
+        if (hh.name.toLowerCase() === 'referer') referer = hh.value;
+      }
+      options = { ...options, headers: out };
+    }
+  }
+  fetchLog.push({ url, referer });
+  return realFetch(input, options);
+};
+
 require('../lib/util.js');
 require('../lib/hls.js');
+require('../lib/ts.js');
 require('../background.js');
+const tsLib = require('../lib/ts.js');
+const { buildTs, VIDEO_STREAMS, AUDIO_STREAMS, pesStarts } = require('./ts-fixtures.cjs');
 
 /* ------------------------- helpers ------------------------- */
 
@@ -129,6 +177,14 @@ function emitDownloadChanged(downloadId, delta) {
 
 function headersResponse(details) {
   for (const fn of env.listeners.headers) fn(details);
+}
+
+function beforeSendHeaders(details) {
+  for (const fn of env.listeners.beforeSendHeaders) {
+    const r = fn(details);
+    if (r) return r;
+  }
+  return undefined;
 }
 
 function tabUpdated(tabId, changeInfo) {
@@ -188,6 +244,79 @@ const CIPHER_B = encryptAes128Cbc(PLAIN_B, 1);
 
 let baseUrl = '';
 let server = null;
+let refLog = []; // requests under /ref/*: { path, referer }
+let refRoutes = {};
+
+/** Build the referer-protected stream used by the sniff + referer + mux test. */
+function buildRefRoutes() {
+  const ts = (kind, start) => {
+    if (kind === 'video') {
+      return buildTs({
+        streams: VIDEO_STREAMS,
+        frames: [
+          { pts: start + 300, dts: start, streamId: 0xe0, payload: Buffer.from('VIDEO-A'), packets: 2 },
+          { pts: start + 4050, dts: start + 3750, streamId: 0xe0, payload: Buffer.from('VIDEO-B') },
+        ],
+      });
+    }
+    return buildTs({
+      streams: AUDIO_STREAMS,
+      frames: [
+        { pts: start, streamId: 0xc0, payload: Buffer.from('AUDIO-A') },
+        { pts: start + 1920, streamId: 0xc0, payload: Buffer.from('AUDIO-B') },
+        { pts: start + 3840, streamId: 0xc0, payload: Buffer.from('AUDIO-C'), packets: 2 },
+      ],
+    });
+  };
+  const m3u8 = [
+    '#EXTM3U',
+    '#EXT-X-VERSION:3',
+    '#EXT-X-TARGETDURATION:2',
+    '#EXT-X-MEDIA-SEQUENCE:0',
+    '#EXTINF:1.0,',
+    'v0.jpg',
+    '#EXTINF:1.0,',
+    'v1.jpg',
+    '#EXT-X-ENDLIST',
+  ].join('\n');
+  return {
+    '/ref/txt/master.txt': {
+      type: 'text/plain; charset=utf-8',
+      body: [
+        '#EXTM3U',
+        '#EXT-X-VERSION:3',
+        '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Turkish",LANGUAGE="tr",DEFAULT=YES,AUTOSELECT=YES,URI="/ref/audio/index.m3u8"',
+        '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Original",LANGUAGE="en",DEFAULT=NO,AUTOSELECT=NO,URI="/ref/audio/orig.m3u8"',
+        '#EXT-X-STREAM-INF:BANDWIDTH=2806512,RESOLUTION=1920x804,CODECS="avc1.640028,mp4a.40.2",AUDIO="aud"',
+        '/ref/video/index.m3u8',
+      ].join('\n'),
+    },
+    '/ref/video/index.m3u8': { type: 'application/vnd.apple.mpegurl', body: m3u8 },
+    '/ref/video/v0.jpg': { type: 'image/jpeg', body: ts('video', 90000) },
+    '/ref/video/v1.jpg': { type: 'image/jpeg', body: ts('video', 97500) },
+    '/ref/audio/index.m3u8': { type: 'application/vnd.apple.mpegurl', body: m3u8.replace(/v(\d)\.jpg/g, 'a$1.jpg') },
+    '/ref/audio/a0.jpg': { type: 'image/jpeg', body: ts('audio', 90000) },
+    '/ref/audio/a1.jpg': { type: 'image/jpeg', body: ts('audio', 97500) },
+    '/ref/audio/orig.m3u8': { type: 'text/plain', status: 500, body: 'the non-default audio rendition must not be requested' },
+    // Slow segments (response is delayed) used to test request filtering while a fetch is active.
+    '/ref/slow/index.m3u8': {
+      type: 'application/vnd.apple.mpegurl',
+      body: [
+        '#EXTM3U',
+        '#EXT-X-VERSION:3',
+        '#EXT-X-TARGETDURATION:2',
+        '#EXT-X-MEDIA-SEQUENCE:0',
+        '#EXTINF:1.0,',
+        's0.jpg',
+        '#EXTINF:1.0,',
+        's1.jpg',
+        '#EXT-X-ENDLIST',
+      ].join('\n'),
+    },
+    '/ref/slow/s0.jpg': { type: 'image/jpeg', body: ts('video', 90000) },
+    '/ref/slow/s1.jpg': { type: 'image/jpeg', body: ts('video', 97500) },
+  };
+}
 
 async function startServer() {
   const routes = {
@@ -306,10 +435,38 @@ async function startServer() {
     '/init.mp4': { type: 'video/mp4', body: 'INIT|' },
     '/f0.m4s': { type: 'video/iso.segment', body: 'F0|' },
     '/f1.m4s': { type: 'video/iso.segment', body: 'F1|' },
+    '/junk.txt': { type: 'text/plain', body: 'plain text, definitely not a playlist' },
+    '/api/config': { type: 'text/plain', body: '{"ok":true,"player":"html5"}' },
   };
+
+  refLog = [];
+  refRoutes = buildRefRoutes();
 
   server = http.createServer((req, res) => {
     const path = new URL(req.url, 'http://x').pathname;
+    if (path.startsWith('/ref/')) {
+      // Hotlink protection: only requests whose Referer is the embed page work.
+      const referer = req.headers.referer || '';
+      refLog.push({ path, referer });
+      if (referer !== baseUrl + '/ref/embed.html') {
+        res.writeHead(403, { 'Content-Type': 'text/plain' });
+        res.end('hotlink protected');
+        return;
+      }
+      const protectedRoute = refRoutes[path];
+      if (!protectedRoute) {
+        res.writeHead(404, { 'Content-Type': 'text/plain' });
+        res.end('not found');
+        return;
+      }
+      const send = () => {
+        res.writeHead(protectedRoute.status || 200, { 'Content-Type': protectedRoute.type });
+        res.end(protectedRoute.body);
+      };
+      if (path.startsWith('/ref/slow/s')) setTimeout(send, 300);
+      else send();
+      return;
+    }
     if (path.startsWith('/slow-') && path.endsWith('.ts')) {
       setTimeout(() => {
         res.writeHead(200, { 'Content-Type': 'video/mp2t' });
@@ -796,4 +953,420 @@ test('HLS fMP4: init segment is prepended and output is saved as .mp4', async ()
   assert.equal(bytes.toString(), 'INIT|F0|F1|');
   emitDownloadChanged(dl.id, { state: { current: 'complete' } });
   await waitJob(started.jobId, (j) => j.state === 'done');
+});
+
+async function waitForItem(tabId, predicate, timeoutMs = 4000) {
+  const start = Date.now();
+  for (;;) {
+    const res = await call({ type: 'getMedia', tabId });
+    const item = (res.items || []).find(predicate);
+    if (item) return item;
+    if (Date.now() - start > timeoutMs) throw new Error('Timed out waiting for item; have=' + JSON.stringify(res.items));
+    await tick(30);
+  }
+}
+
+test('webRequest listeners are registered with the expected filters and blocking mode', () => {
+  assert.equal(env.headerFilter.urls[0], '<all_urls>');
+  assert.deepEqual(env.headerFilter.types, ['media', 'xmlhttprequest', 'other', 'object']);
+  assert.deepEqual(env.beforeSendHeadersFilter.urls, ['<all_urls>']);
+  assert.deepEqual(env.beforeSendHeadersExtra, ['blocking', 'requestHeaders']);
+});
+
+test('mislabeled HLS playlist is sniffed, fetches carry the page Referer, separate audio is muxed', async () => {
+  const tabId = makeTab();
+  const pageUrl = baseUrl + '/page.html';
+  const embedUrl = baseUrl + '/ref/embed.html';
+  notify(
+    { type: 'pageMedia', pageUrl, title: 'Referer Film', items: [] },
+    { id: EXT_ID, tab: { id: tabId }, frameId: 0 }
+  );
+  await tick();
+
+  // The player fetches "master.txt" with Content-Type text/plain - only a
+  // content sniff can tell that it is an HLS master playlist.
+  headersResponse({
+    tabId,
+    url: baseUrl + '/ref/txt/master.txt',
+    type: 'xmlhttprequest',
+    statusCode: 200,
+    originUrl: embedUrl,
+    responseHeaders: headerList({ 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': '520' }),
+  });
+
+  const master = await waitForItem(tabId, (i) => i.url === baseUrl + '/ref/txt/master.txt' && i.hlsInfo);
+  assert.equal(master.kind, 'hls');
+  assert.equal(master.pageUrl, embedUrl, 'the embed page must be remembered as Referer source');
+  assert.equal(master.hlsInfo.master, true);
+  assert.equal(master.hlsInfo.drm, false);
+  assert.equal(master.hlsInfo.variants.length, 1);
+  assert.equal(master.hlsInfo.variants[0].height, 804);
+  assert.equal(master.hlsInfo.variants[0].audioGroup, 'aud');
+  assert.equal(master.hlsInfo.variants[0].url, baseUrl + '/ref/video/index.m3u8');
+  assert.equal(master.hlsInfo.audio.length, 2);
+  assert.equal(master.hlsInfo.audio[0].name, 'Turkish');
+  assert.equal(master.hlsInfo.audio[0].language, 'tr');
+  assert.equal(master.hlsInfo.audio[0].isDefault, true);
+  assert.equal(master.hlsInfo.audio[0].uri, baseUrl + '/ref/audio/index.m3u8');
+  assert.equal(master.hlsInfo.audio[1].isDefault, false);
+  assert.equal(master.hlsInfo.variantUrls, undefined, 'internal dedupe list must not leak to the UI');
+
+  // The player (or hls.js) also requests the variant and audio playlists:
+  // they are children of the master and must not be listed as separate items.
+  for (const child of ['/ref/video/index.m3u8', '/ref/audio/index.m3u8']) {
+    headersResponse({
+      tabId,
+      url: baseUrl + child,
+      type: 'xmlhttprequest',
+      statusCode: 200,
+      originUrl: embedUrl,
+      responseHeaders: headerList({ 'Content-Type': 'application/vnd.apple.mpegurl' }),
+    });
+  }
+  // Image-typed TS segments must never be listed as direct files either.
+  headersResponse({
+    tabId,
+    url: baseUrl + '/ref/video/v0.jpg',
+    type: 'xmlhttprequest',
+    statusCode: 200,
+    originUrl: embedUrl,
+    responseHeaders: headerList({ 'Content-Type': 'image/jpeg', 'Content-Length': '4000' }),
+  });
+  await tick(120);
+  let res = await call({ type: 'getMedia', tabId });
+  assert.equal(res.items.length, 1, 'variant/audio playlists and segments must not create extra items');
+  assert.equal(res.title, 'Referer Film');
+
+  const logStart = fetchLog.length;
+  const started = await call({ type: 'startHls', tabId, id: master.id });
+  assert.equal(started.ok, true);
+  const saving = await waitJob(started.jobId, (j) => j.state === 'saving', 8000);
+  assert.equal(saving.state, 'saving');
+  assert.equal(saving.total, 4, '2 video segments + 2 audio segments');
+  assert.equal(saving.done, 4);
+  assert.equal(saving.resolution, 804);
+  assert.equal(saving.filename, 'Referer Film - 804p.ts');
+
+  // Extension fetches for this job all carried the embed page as Referer,
+  // and only the DEFAULT audio rendition was requested.
+  const jobFetches = fetchLog.slice(logStart);
+  const refPaths = jobFetches.map((f) => new URL(f.url).pathname);
+  assert.ok(refPaths.includes('/ref/txt/master.txt'));
+  assert.ok(refPaths.includes('/ref/video/index.m3u8'));
+  assert.ok(refPaths.includes('/ref/audio/index.m3u8'));
+  assert.ok(refPaths.includes('/ref/video/v0.jpg'));
+  assert.ok(refPaths.includes('/ref/audio/a1.jpg'));
+  assert.ok(!refPaths.includes('/ref/audio/orig.m3u8'), 'non-default audio rendition must not be downloaded');
+  for (const f of jobFetches) {
+    if (new URL(f.url).pathname.startsWith('/ref/')) {
+      assert.equal(f.referer, embedUrl, 'missing Referer on ' + f.url);
+    }
+  }
+  assert.ok(refLog.length > 0);
+  for (const entry of refLog) {
+    assert.equal(entry.referer, embedUrl, 'server saw a wrong Referer for ' + entry.path);
+  }
+
+  // The merged output is one valid TS program with video (0x100) and the
+  // remapped audio track (0x101, Turkish language descriptor preserved).
+  const dl = env.downloads[env.downloads.length - 1];
+  assert.equal(dl.opts.filename, 'Referer Film - 804p.ts');
+  const bytes = await blobText(dl.id);
+  assert.equal(bytes.length % 188, 0);
+  const info = tsLib.inspectStream(bytes);
+  assert.equal(info.programNumber, 1);
+  assert.equal(info.pmtPid, 0x1000);
+  assert.equal(info.pcrPid, 0x100);
+  assert.deepEqual(
+    info.streams.map((s) => [s.streamType, s.pid]),
+    [[0x1b, 0x100], [0x0f, 0x101]]
+  );
+  assert.deepEqual(Array.from(info.streams[1].descriptors), [0x0a, 0x04, 0x74, 0x75, 0x72, 0x00]);
+
+  // PES packets are interleaved by timestamp: the audio frames at 91920 and
+  // 93840 land between video frames at DTS 90000/93750 and 97500/101250.
+  const events = pesStarts(bytes, [0x100, 0x101]);
+  assert.deepEqual(
+    events.map((e) => [e.pid === 0x100 ? 'v' : 'a', e.ts]),
+    [
+      ['a', 90000], ['v', 90000],
+      ['a', 91920], ['v', 93750],
+      ['a', 93840], ['a', 97500], ['v', 97500],
+      ['a', 99420], ['v', 101250],
+      ['a', 101340],
+    ]
+  );
+
+  emitDownloadChanged(dl.id, { state: { current: 'complete' } });
+  const done = await waitJob(started.jobId, (j) => j.state === 'done');
+  assert.equal(done.state, 'done');
+});
+
+test('extension-less XHR media: large progressive files are listed, tiny chunks and stream segments are ignored', async () => {
+  const tabId = makeTab();
+  const pageUrl = 'https://site.example/player';
+  notify({ type: 'pageMedia', pageUrl, title: 'XHR Player', items: [] }, { id: EXT_ID, tab: { id: tabId }, frameId: 0 });
+  await tick();
+
+  const send = (url, headers, extra = {}) =>
+    headersResponse({
+      tabId,
+      url,
+      type: 'xmlhttprequest',
+      statusCode: 200,
+      originUrl: pageUrl,
+      responseHeaders: headerList(headers),
+      ...extra,
+    });
+
+  // Plain XHR download of a big extension-less MP4 (Content-Length = total size).
+  send('https://cdn.example/stream?id=1', { 'Content-Type': 'video/mp4', 'Content-Length': '5242880' });
+  // Range-based progressive loading: 1 MB of a 5 MB resource.
+  send(
+    'https://cdn.example/range-progressive',
+    { 'Content-Type': 'video/mp4', 'Content-Length': '1048576', 'Content-Range': 'bytes 0-1048575/5242880' },
+    { statusCode: 206 }
+  );
+  // Small chunks (init/fMP4 fragments) and media-typed stream segments.
+  send('https://cdn.example/chunk?id=2', { 'Content-Type': 'video/mp4', 'Content-Length': '4096' });
+  send('https://cdn.example/chunk?id=3', { 'Content-Type': 'video/mp4', 'Content-Length': '4096', 'Content-Range': 'bytes 0-4095/60000000' }, { statusCode: 206 });
+  send('https://cdn.example/ts-segment', { 'Content-Type': 'video/mp2t', 'Content-Length': '500000' });
+  send('https://cdn.example/iso-segment', { 'Content-Type': 'video/iso.segment', 'Content-Length': '500000' });
+  // Media-looking URL that is actually a numbered segment is still rejected.
+  send('https://cdn.example/video/seg-123.ts', { 'Content-Type': 'video/mp4', 'Content-Length': '500000' });
+  send('https://cdn.example/init-1.mp4', { 'Content-Type': 'video/mp4', 'Content-Length': '500000' });
+  await tick(80);
+
+  const res = await call({ type: 'getMedia', tabId });
+  const urls = res.items.map((i) => i.url).sort();
+  assert.deepEqual(urls, ['https://cdn.example/range-progressive', 'https://cdn.example/stream?id=1']);
+  const ranged = res.items.find((i) => i.url.endsWith('/range-progressive'));
+  assert.equal(ranged.kind, 'direct');
+  assert.equal(ranged.size, 5242880, 'total size from Content-Range is used, not the 1 MB chunk');
+});
+
+test('playlist sniffing ignores text responses that are not HLS/DASH', async () => {
+  const tabId = makeTab();
+  const pageUrl = baseUrl + '/probe.html';
+  notify({ type: 'pageMedia', pageUrl, title: 'Probe', items: [] }, { id: EXT_ID, tab: { id: tabId }, frameId: 0 });
+  await tick();
+
+  const logStart = fetchLog.length;
+  // Playlist-looking .txt URL with text/plain that is just text.
+  headersResponse({
+    tabId,
+    url: baseUrl + '/junk.txt',
+    type: 'xmlhttprequest',
+    statusCode: 200,
+    originUrl: pageUrl,
+    responseHeaders: headerList({ 'Content-Type': 'text/plain', 'Content-Length': '36' }),
+  });
+  // Extension-less XHR JSON-ish response served as text/plain.
+  headersResponse({
+    tabId,
+    url: baseUrl + '/api/config',
+    type: 'xmlhttprequest',
+    statusCode: 200,
+    originUrl: pageUrl,
+    responseHeaders: headerList({ 'Content-Type': 'text/plain', 'Content-Length': '33' }),
+  });
+  await tick(250);
+
+  const probed = fetchLog.slice(logStart).map((f) => new URL(f.url).pathname).sort();
+  assert.deepEqual(probed, ['/api/config', '/junk.txt'], 'both candidates should be sniffed once');
+  for (const f of fetchLog.slice(logStart)) assert.equal(f.referer, pageUrl);
+  const res = await call({ type: 'getMedia', tabId });
+  assert.equal(res.items.length, 0);
+});
+
+test('iframe content scripts keep the top page identity and each item keeps its frame Referer', async () => {
+  const tabId = makeTab();
+  const topUrl = 'https://site.example/watch/1';
+  const frameUrl = 'https://embed.example/player/abc';
+  const topSender = { id: EXT_ID, tab: { id: tabId }, frameId: 0 };
+  const frameSender = { id: EXT_ID, tab: { id: tabId }, frameId: 2 };
+
+  notify({ type: 'pageMedia', pageUrl: topUrl, title: 'Top Title', items: [] }, topSender);
+  await tick();
+  notify(
+    {
+      type: 'pageMedia',
+      pageUrl: frameUrl,
+      title: 'Frame Title',
+      items: [{ url: 'https://cdn.example/embed-video.mp4', tag: 'VIDEO', resolution: 720, duration: 12 }],
+    },
+    frameSender
+  );
+  await tick();
+
+  let res = await call({ type: 'getMedia', tabId });
+  assert.equal(res.pageUrl, topUrl);
+  assert.equal(res.title, 'Top Title', 'iframe document titles must not replace the page title');
+  assert.equal(res.items.length, 1);
+  assert.equal(res.items[0].pageUrl, frameUrl, 'item keeps the iframe URL for Referer/header purposes');
+
+  // The network response for the embedded media agrees on the frame Referer,
+  // and adding it via network metadata must not overwrite the frame URL.
+  headersResponse({
+    tabId,
+    url: 'https://cdn.example/embed-video.mp4',
+    type: 'media',
+    statusCode: 200,
+    originUrl: frameUrl,
+    responseHeaders: headerList({ 'Content-Type': 'video/mp4', 'Content-Length': '5242880' }),
+  });
+  // Media loaded directly by the top document gets the top URL as Referer.
+  headersResponse({
+    tabId,
+    url: 'https://cdn.example/top-video.mp4',
+    type: 'media',
+    statusCode: 200,
+    originUrl: topUrl,
+    responseHeaders: headerList({ 'Content-Type': 'video/mp4', 'Content-Length': '2097152' }),
+  });
+  await tick();
+  res = await call({ type: 'getMedia', tabId });
+  assert.equal(res.items.length, 2);
+  const embedItem = res.items.find((i) => i.url.endsWith('/embed-video.mp4'));
+  const topItem = res.items.find((i) => i.url.endsWith('/top-video.mp4'));
+  assert.equal(embedItem.pageUrl, frameUrl);
+  assert.equal(topItem.pageUrl, topUrl);
+  assert.equal(res.pageUrl, topUrl);
+
+  // An iframe unloading must not reset the tab...
+  notify({ type: 'pageUnload', pageUrl: frameUrl, top: false, persisted: false }, frameSender);
+  await tick();
+  res = await call({ type: 'getMedia', tabId });
+  assert.equal(res.items.length, 2);
+  // ...and neither must the top page entering the back/forward cache.
+  notify({ type: 'pageUnload', pageUrl: topUrl, top: true, persisted: true }, topSender);
+  await tick();
+  res = await call({ type: 'getMedia', tabId });
+  assert.equal(res.items.length, 2);
+
+  // Direct download of the embedded file uses the iframe URL as Referer.
+  const before = env.downloads.length;
+  const dl = await call({ type: 'downloadDirect', tabId, id: embedItem.id });
+  assert.equal(dl.ok, true);
+  assert.equal(env.downloads.length, before + 1);
+  assert.deepEqual(env.downloads[env.downloads.length - 1].opts.headers, [
+    { name: 'Referer', value: frameUrl },
+  ]);
+
+  // The top frame really leaving resets the tab as before.
+  notify({ type: 'pageUnload', pageUrl: topUrl, top: true, persisted: false }, topSender);
+  await tick();
+  res = await call({ type: 'getMedia', tabId });
+  assert.equal(res.items.length, 0);
+});
+
+test('Referer sessions only touch this extension\u2019s own fetches, never page requests or other origins', async () => {
+  const tabId = makeTab();
+  const embedUrl = baseUrl + '/ref/embed.html';
+  const slowUrl = baseUrl + '/ref/slow/index.m3u8';
+  notify({ type: 'pageMedia', pageUrl: embedUrl, title: 'Slow Ref', items: [] }, { id: EXT_ID, tab: { id: tabId }, frameId: 0 });
+  await tick();
+  headersResponse({
+    tabId,
+    url: slowUrl,
+    type: 'xmlhttprequest',
+    statusCode: 200,
+    originUrl: embedUrl,
+    responseHeaders: headerList({ 'Content-Type': 'application/vnd.apple.mpegurl' }),
+  });
+  await tick(80);
+  const res = await call({ type: 'getMedia', tabId });
+  const item = res.items.find((i) => i.url === slowUrl);
+  assert.ok(item);
+  assert.equal(item.pageUrl, embedUrl);
+
+  const started = await call({ type: 'startHls', tabId, id: item.id });
+  assert.equal(started.ok, true);
+  await waitJob(started.jobId, (j) => j.state === 'downloading');
+
+  // While the 300 ms segment fetches are in flight, the extension's Referer
+  // session is active. Requests from a web page tab or a foreign origin must
+  // pass through untouched.
+  const segUrl = baseUrl + '/ref/slow/s0.jpg';
+  const pageRequest = beforeSendHeaders({
+    url: segUrl,
+    tabId,
+    type: 'xmlhttprequest',
+    originUrl: embedUrl,
+    requestHeaders: headerList({ Accept: '*/*' }),
+  });
+  assert.equal(pageRequest, undefined, 'requests from web pages must not be modified');
+  const foreignRequest = beforeSendHeaders({
+    url: segUrl,
+    tabId: -1,
+    type: 'xmlhttprequest',
+    originUrl: 'https://other-extension.example/page.html',
+    requestHeaders: headerList({ Accept: '*/*' }),
+  });
+  assert.equal(foreignRequest, undefined, 'requests from other origins must not get the Referer');
+  const ownRequest = beforeSendHeaders({
+    url: segUrl,
+    tabId: -1,
+    type: 'xmlhttprequest',
+    originUrl: 'moz-extension://test/_generated_background_page.html',
+    requestHeaders: headerList({ Accept: '*/*', Referer: 'moz-extension://test/' }),
+  });
+  assert.ok(ownRequest && Array.isArray(ownRequest.requestHeaders));
+  const referers = ownRequest.requestHeaders.filter((h) => h.name.toLowerCase() === 'referer');
+  assert.deepEqual(referers, [{ name: 'Referer', value: embedUrl }], 'existing Referer is replaced, not duplicated');
+
+  const saving = await waitJob(started.jobId, (j) => j.state === 'saving');
+  assert.equal(saving.filename, 'Slow Ref.ts');
+  const dl = env.downloads[env.downloads.length - 1];
+  const bytes = await blobText(dl.id);
+  assert.equal(tsLib.inspectStream(bytes).hasVideo, true);
+  emitDownloadChanged(dl.id, { state: { current: 'complete' } });
+  await waitJob(started.jobId, (j) => j.state === 'done');
+});
+
+test('fMP4 HLS with a separate audio rendition fails cleanly as unsupported', async () => {
+  const tabId = makeTab();
+  const pageUrl = baseUrl + '/ref/embed.html';
+  const masterUrl = baseUrl + '/ref/fmp4/master.txt';
+  refRoutes[new URL(masterUrl).pathname] = {
+    type: 'text/plain',
+    body: [
+      '#EXTM3U',
+      '#EXT-X-VERSION:7',
+      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Main",DEFAULT=YES,URI="/ref/fmp4/audio.m3u8"',
+      '#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=1280x720,AUDIO="aud"',
+      '/ref/fmp4/video.m3u8',
+    ].join('\n'),
+  };
+  refRoutes['/ref/fmp4/video.m3u8'] = {
+    type: 'application/vnd.apple.mpegurl',
+    body: ['#EXTM3U', '#EXT-X-TARGETDURATION:2', '#EXT-X-MAP:URI="init.mp4"', '#EXTINF:2.0,', 'v0.m4s', '#EXT-X-ENDLIST'].join('\n'),
+  };
+  refRoutes['/ref/fmp4/audio.m3u8'] = {
+    type: 'application/vnd.apple.mpegurl',
+    body: ['#EXTM3U', '#EXT-X-TARGETDURATION:2', '#EXT-X-MAP:URI="init.mp4"', '#EXTINF:2.0,', 'a0.m4s', '#EXT-X-ENDLIST'].join('\n'),
+  };
+  refRoutes['/ref/fmp4/init.mp4'] = { type: 'video/mp4', body: 'INIT' };
+  refRoutes['/ref/fmp4/v0.m4s'] = { type: 'video/iso.segment', body: 'V0' };
+  refRoutes['/ref/fmp4/a0.m4s'] = { type: 'audio/iso.segment', body: 'A0' };
+
+  notify({ type: 'pageMedia', pageUrl, title: 'fMP4 Split', items: [] }, { id: EXT_ID, tab: { id: tabId }, frameId: 0 });
+  await tick();
+  headersResponse({
+    tabId,
+    url: masterUrl,
+    type: 'xmlhttprequest',
+    statusCode: 200,
+    originUrl: pageUrl,
+    responseHeaders: headerList({ 'Content-Type': 'text/plain' }),
+  });
+  const master = await waitForItem(tabId, (i) => i.url === masterUrl && i.hlsInfo);
+  assert.equal(master.hlsInfo.audio.length, 1);
+
+  const before = env.downloads.length;
+  const started = await call({ type: 'startHls', tabId, id: master.id });
+  assert.equal(started.ok, true);
+  const failed = await waitJob(started.jobId, (j) => j.state === 'error');
+  assert.equal(failed.error, 'unsupported');
+  assert.equal(env.downloads.length, before, 'no broken file may be saved');
 });

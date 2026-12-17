@@ -8,8 +8,8 @@ MediaHarbor does not collect, store, transmit or sell any personal data.
 
 - **Settings** (show audio files, minimum file size, always ask where to save) are stored locally in Firefox via `storage.local`. They never leave your device.
 - **Detected media lists** are stored in memory and in Firefox's `storage.session` (in-memory session storage that is cleared when Firefox closes). They never leave your device.
-- **Page media**: the content script reads the `src` URL, resolution and duration of `<video>` / `<audio>` elements on pages you visit, only to show them in the popup.
-- **Network requests**: to detect media, the extension reads response headers (content type, length) of media, XHR and "other" requests via `webRequest`. It does not modify, block or redirect requests. To show HLS playlist details, it fetches the detected playlist URL. When you start an HLS download, it fetches the playlist, segments and AES-128 keys from the same servers the page uses.
+- **Page media**: the content script runs in the page and its iframes and reads the `src` URL, resolution and duration of `<video>` / `<audio>` elements on pages you visit, only to show them in the popup.
+- **Network requests**: to detect media, the extension reads response headers (content type, length, range) of media, XHR and "other" requests via `webRequest`. To show HLS playlist details, it fetches the detected playlist URL. When you start an HLS download, it fetches the playlist, segments, audio renditions and AES-128 keys from the same servers the page uses. For these extension-initiated fetches only, the URL of the page or embed frame where the media was found is sent as the HTTP `Referer` header (some media servers require it). Requests made by web pages themselves are never modified, blocked or redirected, and no other headers are changed.
 
 All requests go directly from your browser to the servers hosting the media you chose to view or download. MediaHarbor operates no servers, uses no analytics, no crash reporting, no advertising and no remote code. No data is shared with the developer or any third party.
 
@@ -18,7 +18,8 @@ All requests go directly from your browser to the servers hosting the media you 
 - `downloads` — save detected media to your computer through Firefox's download manager.
 - `storage` — remember your settings and the current tab's detected media list.
 - `webRequest` — observe response headers to detect media and playlist URLs.
-- `<all_urls>` — media can be hosted on any domain, and HLS downloads must fetch playlists/segments from those domains.
+- `webRequestBlocking` — attach the page/frame URL as `Referer` to the extension's own playlist/segment/key fetches; page requests are left untouched.
+- `<all_urls>` — media can be hosted on any domain, the content script runs in pages and iframes on any site, and HLS downloads must fetch playlists/segments from those domains.
 
 ## Data collection declaration
 

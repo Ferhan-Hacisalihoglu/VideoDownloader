@@ -44,11 +44,11 @@ The AMO signing API can only submit **new versions of an add-on that already exi
 npm ci
 npm test
 npm run lint
-npm run build        # -> web-ext-artifacts/mediaharbor-1.0.0.zip
+npm run build        # -> web-ext-artifacts/mediaharbor-1.0.1.zip
 ```
 
 1. Sign in at <https://addons.mozilla.org/developers/> and choose **Submit a New Add-on**.
-2. Select **On this site** and upload `web-ext-artifacts/mediaharbor-1.0.0.zip`.
+2. Select **On this site** and upload `web-ext-artifacts/mediaharbor-1.0.1.zip`.
 3. Choose the channel:
    - **Listed** — public in Firefox Add-ons after review (recommended).
    - **Unlisted** — signed XPI for self-distribution; you can still request listing later.
@@ -64,10 +64,10 @@ npm run build        # -> web-ext-artifacts/mediaharbor-1.0.0.zip
 5. Submit for review.
    - **Listed**: review can take from a few hours to several days. You will receive an email when it is approved or if the reviewer has questions.
    - **Unlisted**: usually signed automatically within a few minutes.
-   - Source code upload is **not** required: the package is unminified and identical to the repository. If a reviewer asks, link to the GitHub tag `v1.0.0`.
+   - Source code upload is **not** required: the package is unminified and identical to the repository. If a reviewer asks, link to the GitHub tag `v1.0.1`.
    - The data-collection consent is generated from the manifest declaration (`none`); choose the "no data collected" options.
 
-> **Tip:** Push the `v1.0.0` tag (step 4) *before or after* submitting. If the add-on or the version is not on AMO yet, the signing job skips with a notice and still creates the GitHub Release, so there is no duplicate submission.
+> **Tip:** Push the `v1.0.1` tag (step 4) *before or after* submitting. If the add-on or the version is not on AMO yet, the signing job skips with a notice and still creates the GitHub Release, so there is no duplicate submission.
 
 ## 3. After approval
 

@@ -65,3 +65,40 @@ test('hashString, stripHash and hostOf', () => {
   assert.equal(util.stripHash('https://x.test/p#frag'), 'https://x.test/p');
   assert.equal(util.hostOf('https://www.example.com/a.mp4'), 'example.com');
 });
+
+test('baseContentType strips parameters and varies in case', () => {
+  assert.equal(util.baseContentType('Text/Plain; charset=utf-8'), 'text/plain');
+  assert.equal(util.baseContentType(undefined), '');
+  assert.equal(util.isPlaylistProbeContentType('text/plain; charset=utf-8'), true);
+  assert.equal(util.isPlaylistProbeContentType('application/octet-stream'), true);
+  assert.equal(util.isPlaylistProbeContentType(''), true);
+  assert.equal(util.isPlaylistProbeContentType('image/jpeg'), false);
+  assert.equal(util.isPlaylistProbeContentType('video/mp4'), false);
+  assert.equal(util.isPlaylistProbeContentType('text/html'), false);
+  assert.equal(util.isPlaylistProbeContentType('application/vnd.apple.mpegurl'), false);
+});
+
+test('looksLikePlaylistUrl spots playlist-shaped URLs regardless of extension', () => {
+  assert.equal(util.looksLikePlaylistUrl('https://cdn.test/hls/movie.mp4/txt/master.txt?s=a&e=1'), true);
+  assert.equal(util.looksLikePlaylistUrl('https://cdn.test/stream/master'), true);
+  assert.equal(util.looksLikePlaylistUrl('https://cdn.test/live/chunklist_w123.m3u8'), true);
+  assert.equal(util.looksLikePlaylistUrl('https://cdn.test/api/playlist?id=5'), true);
+  assert.equal(util.looksLikePlaylistUrl('https://cdn.test/video/sublist_aud1.txt'), true);
+  assert.equal(util.looksLikePlaylistUrl('https://cdn.test/api/player/config'), false);
+  assert.equal(util.looksLikePlaylistUrl('https://cdn.test/images/photo.jpg'), false);
+  assert.equal(util.looksLikePlaylistUrl('https://cdn.test/v.mp4'), false);
+  assert.equal(util.looksLikePlaylistUrl('not a url'), false);
+  // Extensions stay on the URL kind rules (classifyUrl) - .txt alone is not HLS.
+  assert.equal(util.classifyUrl('https://cdn.test/hls/movie.mp4/txt/master.txt'), null);
+});
+
+test('sniffPlaylistText recognises HLS and DASH from the first bytes', () => {
+  assert.equal(util.sniffPlaylistText('#EXTM3U\n#EXT-X-VERSION:3'), 'hls');
+  assert.equal(util.sniffPlaylistText('\uFEFF  \r\n#EXTM3U'), 'hls');
+  assert.equal(util.sniffPlaylistText('<?xml version="1.0" encoding="UTF-8"?>\n<MPD xmlns="urn:mpeg:dash:schema:mpd:2011"></MPD>'), 'dash');
+  assert.equal(util.sniffPlaylistText('<!-- comment -->\n<MPD>'), 'dash');
+  assert.equal(util.sniffPlaylistText('<!DOCTYPE html><html><body>#EXTM3U</body></html>'), null);
+  assert.equal(util.sniffPlaylistText('{"status":"ok"}'), null);
+  assert.equal(util.sniffPlaylistText(''), null);
+  assert.equal(util.sniffPlaylistText(null), null);
+});

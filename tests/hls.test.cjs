@@ -173,3 +173,69 @@ test('parseByteRange and normalizeIv edge cases', () => {
   assert.equal(hls.normalizeIv('0x2A'), '0000000000000000000000000000002a');
   assert.equal(hls.normalizeIv('zz'), null);
 });
+
+test('master playlist: separate audio renditions (EXT-X-MEDIA:TYPE=AUDIO) are parsed', () => {
+  const text = [
+    '#EXTM3U',
+    '#EXT-X-VERSION:3',
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group_closedual",NAME="Turkish",LANGUAGE="tr",DEFAULT=YES,AUTOSELECT=YES,CHANNELS="2",URI="sublist_aud1.txt?x=1"',
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group_closedual",NAME="Original Audio",LANGUAGE="en",DEFAULT=NO,AUTOSELECT=NO,URI="aud/en.txt"',
+    '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",URI="subs/en.m3u8"',
+    '#EXT-X-STREAM-INF:BANDWIDTH=2806512,RESOLUTION=1920x804,CODECS="avc1.640028,mp4a.40.2",AUDIO="group_closedual"',
+    'sublist_2.txt',
+    '#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=1280x720',
+    'sublist_1.txt',
+  ].join('\n');
+
+  const pl = hls.parsePlaylist(text, 'https://cdn.example.com/hls/movie.mp4/txt/master.txt?token=abc');
+  assert.equal(pl.master, true);
+  assert.equal(pl.drm, false);
+  assert.equal(pl.variants.length, 2);
+  assert.equal(pl.variants[0].audioGroup, 'group_closedual');
+  assert.equal(pl.variants[0].url, 'https://cdn.example.com/hls/movie.mp4/txt/sublist_2.txt');
+  assert.equal(pl.variants[1].audioGroup, '', 'variants without AUDIO attribute have no group');
+
+  // Only TYPE=AUDIO entries are collected (subtitle renditions are ignored).
+  assert.equal(pl.audio.length, 2);
+  assert.deepEqual(pl.audio[0], {
+    groupId: 'group_closedual',
+    name: 'Turkish',
+    language: 'tr',
+    isDefault: true,
+    autoselect: true,
+    channels: '2',
+    uri: 'https://cdn.example.com/hls/movie.mp4/txt/sublist_aud1.txt?x=1',
+  });
+  assert.equal(pl.audio[1].name, 'Original Audio');
+  assert.equal(pl.audio[1].isDefault, false);
+  assert.equal(pl.audio[1].autoselect, false);
+  assert.equal(pl.audio[1].uri, 'https://cdn.example.com/hls/movie.mp4/txt/aud/en.txt');
+
+  // Renditions without a URI (muxed into the variant) are allowed but ignored by the picker.
+  const noUri = hls.parsePlaylist(
+    ['#EXTM3U', '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Muxed",DEFAULT=YES', '#EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO="a"', 'v.m3u8'].join('\n'),
+    BASE
+  );
+  assert.equal(noUri.audio.length, 1);
+  assert.equal(noUri.audio[0].uri, '');
+  assert.equal(hls.pickAudioRendition(noUri.audio, 'a'), null);
+});
+
+test('pickAudioRendition prefers DEFAULT, then AUTOSELECT, then first with a URI and matching group', () => {
+  const renditions = [
+    { groupId: 'g1', name: 'Commentary', isDefault: false, autoselect: false, uri: 'c.m3u8' },
+    { groupId: 'g1', name: 'Auto', isDefault: false, autoselect: true, uri: 'auto.m3u8' },
+    { groupId: 'g1', name: 'Main', isDefault: true, autoselect: true, uri: 'main.m3u8' },
+    { groupId: 'g2', name: 'Other', isDefault: true, autoselect: true, uri: 'other.m3u8' },
+    { groupId: 'g3', name: 'No URI', isDefault: true, autoselect: true, uri: '' },
+  ];
+  assert.equal(hls.pickAudioRendition(renditions, 'g1').name, 'Main');
+  assert.equal(hls.pickAudioRendition(renditions, 'g2').name, 'Other');
+  assert.equal(hls.pickAudioRendition(renditions, 'missing'), null, 'an unknown group must not borrow another group’s audio');
+  assert.equal(hls.pickAudioRendition(renditions, '').name, 'Main', 'no group prefers the default rendition');
+  assert.equal(hls.pickAudioRendition(renditions.slice(0, 2), 'g1').name, 'Auto');
+  assert.equal(hls.pickAudioRendition(renditions.slice(2, 3), 'g1').name, 'Main', 'single group entry without DEFAULT is still used');
+  assert.equal(hls.pickAudioRendition([], 'g1'), null);
+  assert.equal(hls.pickAudioRendition(null, 'g1'), null);
+  assert.equal(hls.pickAudioRendition(renditions, 'g3'), null, 'renditions without URI (muxed audio) are skipped');
+});

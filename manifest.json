@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "__MSG_extName__",
   "short_name": "MediaHarbor",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "__MSG_extDescription__",
   "default_locale": "en",
   "homepage_url": "https://github.com/Ferhan-Hacisalihoglu/VideoDownloader",
@@ -29,7 +29,8 @@
   "permissions": [
     "downloads",
     "storage",
-    "webRequest"
+    "webRequest",
+    "webRequestBlocking"
   ],
   "host_permissions": [
     "<all_urls>"
@@ -38,6 +39,7 @@
     "scripts": [
       "lib/util.js",
       "lib/hls.js",
+      "lib/ts.js",
       "background.js"
     ]
   },
@@ -58,7 +60,9 @@
     {
       "matches": ["http://*/*", "https://*/*"],
       "js": ["content.js"],
-      "run_at": "document_idle"
+      "run_at": "document_idle",
+      "all_frames": true,
+      "match_about_blank": true
     }
   ]
 }

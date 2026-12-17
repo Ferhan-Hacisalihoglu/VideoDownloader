@@ -17,17 +17,17 @@
   }
 
   function collectMediaElements() {
-    const nodes = [];
+    const nodes = new Set();
     try {
-      for (const el of document.querySelectorAll('video, audio')) nodes.push(el);
+      for (const el of document.querySelectorAll('video, audio')) nodes.add(el);
     } catch (e) {
       /* ignore */
     }
-    if (nodes.length) return nodes;
-    // Nothing in the light DOM: walk open shadow roots (custom players).
+    // Always walk open shadow roots too (custom players often keep their
+    // <video> inside a shadow root while unrelated light-DOM media exists).
     try {
       const walk = (root, depth) => {
-        if (!root || depth > 5) return;
+        if (!root || depth > 8) return;
         let all;
         try {
           all = root.querySelectorAll('*');
@@ -35,7 +35,7 @@
           return;
         }
         for (const el of all) {
-          if (el.tagName === 'VIDEO' || el.tagName === 'AUDIO') nodes.push(el);
+          if (el.tagName === 'VIDEO' || el.tagName === 'AUDIO') nodes.add(el);
           if (el.shadowRoot) walk(el.shadowRoot, depth + 1);
         }
       };
@@ -43,7 +43,7 @@
     } catch (e) {
       /* ignore */
     }
-    return Array.from(new Set(nodes));
+    return Array.from(nodes);
   }
 
   function collect() {
@@ -69,7 +69,8 @@
       }
       if (isHttp(src)) {
         urls.push(src);
-      } else if (!el.currentSrc) {
+      } else {
+        // No HTTP currentSrc (blob/MSE or empty): fall back to <source> URLs.
         try {
           for (const s of el.querySelectorAll('source')) {
             if (isHttp(s.src)) urls.push(s.src);
@@ -182,9 +183,14 @@
     document.addEventListener(evt, schedule, true);
   }
 
-  window.addEventListener('pagehide', () => {
+  window.addEventListener('pagehide', (event) => {
     try {
-      const p = api.runtime.sendMessage({ type: 'pageUnload', pageUrl: location.href });
+      const p = api.runtime.sendMessage({
+        type: 'pageUnload',
+        pageUrl: location.href,
+        top: window === window.top,
+        persisted: !!(event && event.persisted),
+      });
       if (p && typeof p.catch === 'function') p.catch(() => {});
     } catch (e) {
       /* ignore */

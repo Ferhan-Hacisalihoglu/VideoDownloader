@@ -1,6 +1,6 @@
 {
   "name": "mediaharbor",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Open-source Firefox extension that detects and downloads videos, audio and HLS streams locally in the browser.",
   "license": "MIT",
