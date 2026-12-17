@@ -1,0 +1,59 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MediaHarbor</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <main class="wrap">
+    <header class="head">
+      <img src="../icons/icon-48.png" alt="" width="34" height="34">
+      <div>
+        <h1 data-i18n="optionsTitle">MediaHarbor Settings</h1>
+        <p class="sub" data-i18n="optionsSubtitle">Choose what the popup shows and how downloads are saved.</p>
+      </div>
+    </header>
+
+    <form id="form" novalidate>
+      <label class="row" for="showAudio">
+        <input type="checkbox" id="showAudio">
+        <span class="row-text">
+          <strong data-i18n="optShowAudio">Show audio files</strong>
+          <small data-i18n="optShowAudioHelp">List audio-only files (MP3, M4A, OGG…) detected on pages.</small>
+        </span>
+      </label>
+
+      <label class="row" for="minSizeKB">
+        <span class="row-text">
+          <strong data-i18n="optMinSize">Minimum file size (KB)</strong>
+          <small data-i18n="optMinSizeHelp">Hide direct files smaller than this size. Use 0 to show everything.</small>
+        </span>
+        <input type="number" id="minSizeKB" min="0" step="100" inputmode="numeric">
+      </label>
+
+      <label class="row" for="saveAs">
+        <input type="checkbox" id="saveAs">
+        <span class="row-text">
+          <strong data-i18n="optSaveAs">Always ask where to save</strong>
+          <small data-i18n="optSaveAsHelp">Open the save dialog for every download instead of using the default Downloads folder.</small>
+        </span>
+      </label>
+
+      <div class="actions">
+        <button type="submit" class="btn primary" data-i18n="save">Save settings</button>
+        <span id="saved" class="saved" role="status" hidden data-i18n="optSaved">Settings saved.</span>
+      </div>
+    </form>
+
+    <section class="about">
+      <h2 data-i18n="aboutHeading">About MediaHarbor</h2>
+      <p data-i18n="aboutText">MediaHarbor detects video, audio and HLS streams on web pages and saves them to your computer. Detection, downloading and segment merging all happen locally in your browser. Nothing is uploaded, and no analytics or remote services are used.</p>
+      <p data-i18n="aboutLegal">Only download content you have the right to save. DRM-protected streams (for example from subscription video services) are detected and refused.</p>
+    </section>
+  </main>
+  <script src="../lib/util.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

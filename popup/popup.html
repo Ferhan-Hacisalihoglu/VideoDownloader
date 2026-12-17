@@ -1,0 +1,73 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MediaHarbor</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="../icons/icon-32.png" alt="" width="22" height="22">
+      <span class="brand-name">MediaHarbor</span>
+    </div>
+    <div class="topbar-actions">
+      <button id="refreshBtn" class="icon-btn" type="button" data-i18n-title="refresh" title="Refresh">
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+          <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/>
+        </svg>
+      </button>
+      <button id="optionsBtn" class="icon-btn" type="button" data-i18n-title="settings" title="Settings">
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+          <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/>
+          <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <section id="jobsSection" class="jobs" hidden>
+      <div class="section-head">
+        <h2 data-i18n="downloadsHeading">Downloads</h2>
+      </div>
+      <div id="jobsList" class="jobs-list"></div>
+    </section>
+
+    <section class="media">
+      <div class="section-head">
+        <h2>
+          <span data-i18n="detectedHeading">Detected media</span>
+          <span id="count" class="count" hidden>0</span>
+        </h2>
+        <button id="clearBtn" class="link-btn" type="button" data-i18n="clear" hidden>Clear</button>
+      </div>
+
+      <div id="loading" class="empty" hidden>
+        <div class="spinner" aria-hidden="true"></div>
+        <p data-i18n="scanning">Scanning this page…</p>
+      </div>
+
+      <div id="empty" class="empty" hidden>
+        <div class="empty-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="34" height="34">
+            <rect x="2.5" y="4.5" width="19" height="15" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/>
+            <path fill="currentColor" d="M10 9.2v5.6l4.8-2.8z"/>
+          </svg>
+        </div>
+        <p class="empty-title" data-i18n="emptyTitle">No media found yet</p>
+        <p class="hint" data-i18n="emptyHint">Start playing a video or audio file, then reopen this panel.</p>
+      </div>
+
+      <div id="errorBox" class="error-box" hidden></div>
+      <div id="list" class="list"></div>
+    </section>
+
+    <p class="privacy" data-i18n="privacyNote">Everything is processed locally in your browser. DRM-protected streams are not supported.</p>
+  </main>
+
+  <script src="../lib/util.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
