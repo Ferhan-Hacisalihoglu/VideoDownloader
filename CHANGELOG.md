@@ -16,3 +16,6 @@ All notable changes to MediaHarbor are documented in this file. The format follo
 - Options page: show/hide audio, minimum file size filter, save-as dialog.
 - English and Turkish localization.
 - Generated PNG icons, unit tests for playlist parsing and helpers, background integration tests (mocked WebExtension API + local HLS/AES-128 test server), localization checks, `web-ext` lint/build setup and GitHub Actions workflow.
+- Store and community assets: 1280×800 listing screenshots and a GitHub social preview rendered from the real popup/settings UI (`npm run screenshots`), AMO listing kit with English and Turkish copy (`docs/amo-listing.md`), publishing checklists (`docs/publishing.md`, `docs/publishing.tr.md`), issue forms, pull request template and security policy.
+- Manifest metadata: `homepage_url` and `developer`.
+- CI: version tags create a GitHub Release with the packaged zip and submit new versions to AMO when the add-on exists and the version is not already listed; manual runs can sign unlisted builds.

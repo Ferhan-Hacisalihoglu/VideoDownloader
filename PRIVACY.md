@@ -30,4 +30,6 @@ Any change to this policy will be published in this repository and reflected in 
 
 ## Contact
 
-Open an issue in the GitHub repository of this project.
+Open an issue in the GitHub repository of this project: <https://github.com/Ferhan-Hacisalihoglu/VideoDownloader/issues>.
+
+For security problems, please use GitHub's private vulnerability reporting as described in [SECURITY.md](SECURITY.md).

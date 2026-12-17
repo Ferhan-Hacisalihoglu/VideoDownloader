@@ -1,0 +1,73 @@
+name: Bug report
+description: Report a problem with MediaHarbor
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please never attach copyrighted media, private URLs or DRM-protected stream details.
+  - type: input
+    id: firefox-version
+    attributes:
+      label: Firefox version
+      placeholder: "e.g. 142.0"
+    validations:
+      required: true
+  - type: input
+    id: extension-version
+    attributes:
+      label: MediaHarbor version
+      placeholder: "e.g. 1.0.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: media-type
+    attributes:
+      label: Type of media
+      options:
+        - Direct video or audio file
+        - HLS playlist (.m3u8)
+        - DASH manifest (.mpd)
+        - Other / not sure
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Press play on ...
+        3. Open the popup and click ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+      description: Include the message shown in the popup or the job status, if any.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Console logs (optional)
+      description: Background script console — about:debugging → This Firefox → MediaHarbor → Inspect.
+      render: shell
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Checklist
+      options:
+        - label: I am not attaching copyrighted content or DRM-protected stream URLs.
+          required: true
+        - label: This is not a request to bypass DRM, record live streams or defeat site protections.
+          required: true
+        - label: I searched the existing issues and this has not been reported yet.
+          required: true

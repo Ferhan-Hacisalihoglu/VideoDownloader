@@ -3,5 +3,8 @@ web-ext-artifacts/
 dist/
 *.zip
 *.xpi
+.screenshot-work/
+.web-extension-id
+.amo-upload-uuid
 .DS_Store
 Thumbs.db

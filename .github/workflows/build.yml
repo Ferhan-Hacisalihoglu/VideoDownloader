@@ -33,7 +33,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Unit tests
+      - name: Unit and integration tests
         run: npm test
 
       - name: Lint extension
@@ -48,11 +48,12 @@ jobs:
           name: mediaharbor-package
           path: web-ext-artifacts/*.zip
           if-no-files-found: error
+          retention-days: 14
 
   sign:
     name: Sign with addons.mozilla.org
     needs: test-build
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: ${{ startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     env:
       WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
@@ -69,31 +70,106 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Check AMO credentials
-        id: creds
+      - name: Check AMO credentials, add-on and version
+        id: check
         run: |
+          set -euo pipefail
           if [ -z "$WEB_EXT_API_KEY" ] || [ -z "$WEB_EXT_API_SECRET" ]; then
-            echo "AMO secrets are not configured - skipping signing."
+            echo "::notice::AMO_JWT_ISSUER / AMO_JWT_SECRET secrets are not configured - skipping signing."
             echo "ok=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "ok=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
 
+          ADDON_ID=$(node -p "require('./manifest.json').browser_specific_settings.gecko.id")
+          VERSION=$(node -p "require('./manifest.json').version")
+          ENCODED_ID=$(node -p "encodeURIComponent(process.argv[1])" "$ADDON_ID")
+          API="https://addons.mozilla.org/api/v5/addons/addon/${ENCODED_ID}"
+          TMP=$(mktemp -d)
+
+          STATUS=$(curl -sS -o "$TMP/addon.json" -w "%{http_code}" "${API}/")
+          echo "AMO add-on ${ADDON_ID}: HTTP ${STATUS}"
+          if [ "$STATUS" = "404" ]; then
+            echo "::notice::The add-on does not exist on addons.mozilla.org yet. Upload web-ext-artifacts/mediaharbor-${VERSION}.zip once through the AMO developer hub (first version); later tagged releases will be submitted automatically."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$STATUS" != "200" ]; then
+            echo "::error::Unexpected response from the AMO API (HTTP ${STATUS})."
+            exit 1
+          fi
+
+          VERSIONS_URL=$(node -p "JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8')).versions_url" "$TMP/addon.json")
+          STATUS=$(curl -sS -o "$TMP/versions.json" -w "%{http_code}" "${VERSIONS_URL}?page_size=50")
+          if [ "$STATUS" != "200" ]; then
+            echo "::error::Could not read the version list from the AMO API (HTTP ${STATUS})."
+            exit 1
+          fi
+
+          EXISTS=$(node -e "const d = JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8')); const v = process.argv[2]; const c = process.argv[3]; console.log((d.results || []).some((r) => r.version === v && r.channel === c) ? 'yes' : 'no');" "$TMP/versions.json" "$VERSION" "$SIGN_CHANNEL")
+          if [ "$EXISTS" = "yes" ]; then
+            echo "::notice::MediaHarbor ${VERSION} (${SIGN_CHANNEL}) is already on addons.mozilla.org - skipping signing."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+
       - name: Sign extension
-        if: steps.creds.outputs.ok == 'true'
-        run: >-
-          npx web-ext sign
-          --channel="$SIGN_CHANNEL"
-          --api-key="$WEB_EXT_API_KEY"
-          --api-secret="$WEB_EXT_API_SECRET"
-          --artifacts-dir=web-ext-artifacts
+        if: steps.check.outputs.ok == 'true'
+        run: |
+          set -euo pipefail
+          if [ "$SIGN_CHANNEL" = "listed" ]; then
+            # Listed versions wait for a human review, so submit and return
+            # instead of blocking the job for days.
+            APPROVAL_TIMEOUT=0
+          else
+            # Unlisted versions are signed automatically; wait up to 15 minutes for the XPI.
+            APPROVAL_TIMEOUT=900000
+          fi
+          npx web-ext sign \
+            --channel="$SIGN_CHANNEL" \
+            --api-key="$WEB_EXT_API_KEY" \
+            --api-secret="$WEB_EXT_API_SECRET" \
+            --artifacts-dir=web-ext-artifacts \
+            --approval-timeout="$APPROVAL_TIMEOUT"
 
       - name: Upload signed build
-        if: steps.creds.outputs.ok == 'true'
+        # Unlisted signing downloads an .xpi; listed submissions do not produce one.
+        if: steps.check.outputs.ok == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: mediaharbor-signed
-          path: |
-            web-ext-artifacts/*.xpi
-            web-ext-artifacts/*.zip
-          if-no-files-found: error
+          path: web-ext-artifacts/*.xpi
+          if-no-files-found: ignore
+          retention-days: 14
+
+  release:
+    name: GitHub release
+    needs: [test-build, sign]
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.test-build.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: mediaharbor-*
+          path: dist
+          merge-multiple: true
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(dist/*.zip dist/*.xpi)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "No build artifacts found" >&2
+            exit 1
+          fi
+          printf 'Release assets:\n'
+          printf ' - %s\n' "${files[@]}"
+          gh release create "$TAG" "${files[@]}" --title "MediaHarbor $TAG" --generate-notes --verify-tag
