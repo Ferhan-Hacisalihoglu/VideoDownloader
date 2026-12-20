@@ -358,10 +358,15 @@ function popupHarness(name, data) {
 function optionsHarness(name, lang, settings) {
   const source = fs.readFileSync(path.join(ROOT, 'options', 'options.html'), 'utf8');
   const mock = browserMock({ lang, tab: { id: 0, url: '', title: '' }, items: [], jobs: [], settings });
-  const html = source.replace(
-    '<script src="../lib/util.js"></script>',
-    `<script>${mock}</script>\n  <script src="../lib/util.js"></script>`
-  );
+  const html = source
+    .replace(
+      '<link rel="stylesheet" href="options.css">',
+      '<link rel="stylesheet" href="options.css">\n  <style>* { transition: none !important; animation: none !important; }</style>'
+    )
+    .replace(
+      '<script src="../lib/util.js"></script>',
+      `<script>${mock}</script>\n  <script src="../lib/util.js"></script>`
+    );
   const file = path.join(WORK, 'options', `shot-${name}.html`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, html, 'utf8');

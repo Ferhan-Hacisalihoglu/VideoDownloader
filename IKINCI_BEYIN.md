@@ -1,11 +1,11 @@
 # MediaHarbor – İkinci Beyin
 
 > Bu dosya projenin kalıcı hafızasıdır. Büyük değişikliklerden sonra güncel tutulur.
-> Son güncelleme: 2026-12-20
+> Son güncelleme: 2026-12-21
 
 ## Proje özeti
 
-- **Ürün:** MediaHarbor – Firefox (Manifest V3, Firefox 142+) için açık kaynak video/ses indirici eklenti.
+- **Ürün:** MediaHarbor – Firefox (Manifest V3, Firefox 142+) için açık kaynak video/ses indirici eklenti. Güncel sürüm: **1.0.2**.
 - **Konum:** `C:\Projects\Other\VideoDownloader`
 - **Teknoloji:** Düz JavaScript (classic script, build adımı yok, çalışma zamanı bağımlılığı yok), WebExtension API'leri, Node.js testleri (`node --test`), `web-ext lint/build`.
 - **Temel ilkeler:** Tamamen yerel işlem, uzaktan kod yok, analitik/izleme yok, DRM atlatma yok, canlı yayın kaydı yok. Arayüz dilleri: İngilizce + Türkçe (`_locales/en`, `_locales/tr`); iki dosyada anahtar seti aynı olmalı (`tests/locales.test.cjs`).
@@ -75,6 +75,13 @@ YouTube web oynatıcısı SABR/UMP ve `googlevideo` aralık (`Range`) parçalar�
 - 4K örnek `bXStb-v0cyk` (`IOS` istemcisi): itag 308 VP9 video (2.933.122 bayt) + itag 249 Opus ses (53.702 bayt), imza şifrelemesi yok, doğrudan URL. Muxed `.webm` 2.986.569 bayt; eşzamanlı ve eşzamansız muxer çıktıları bayt bayt aynı. Edge headless video/sesi çözebildi (bu ortamda `ffmpeg`/`ffprobe` yok).
 - Canlı yayın araştırması: `ANDROID_VR`, `IOS`, `WEB`, `MWEB`, `TVHTML5`, `ANDROID`, `TVHTML5_SIMPLY_EMBEDDED_PLAYER`, `WEB_EMBEDDED_PLAYER` canlı yayınlarda HLS manifest döndürmedi (`UNPLAYABLE`/`LOGIN_REQUIRED`). `IOS_PRODUCER` istemcisi HLS manifesti döndürdü ve segmentler erişilebilirdi; ancak HLS akışı ayrı H.264 MPEG-TS video (itag 270/137) + ID3/ADTS ham AAC ses (itag 233/234) parçalarından oluşuyor. Kayıt için yeni bir H.264/AAC (ADTS→TS/MP4) muxer'ı, canlı playlist takibi ve durdur-kaydet akışı gerekir; bu sürümde canlı yayın kaydı yoktur ve reddedilir.
 - Not: `ffmpeg`/`ffprobe` bu ortamda yok; mux çıktıları yapısal ayrıştırıcı, sentetik fixture testleri, gerçek akışla yapılan kutu/EBML incelemesi ve mümkün olduğunda Edge headless çözme ile doğrulandı.
+
+## Arayüz (1.0.2'de yenilendi)
+
+- Popup ve ayarlar sayfası sıcak nötr yüzeyler + kobalt vurgu kullanır: ince çizgili düz kartlar, noktalı monospace rozetler, sade çerçeveli chip'ler, koyu mürekkep birincil düğmeler ve net tipografi. Eski indigo/pembe pastel "AI slop" görünümü kaldırıldı.
+- Ayarlar sayfasında `input[type=checkbox]` görünmez tutulup yanındaki `.toggle` ile özel switch çizilir; `options.js` yalnızca ID'ler üzerinden çalışmaya devam eder (JS değişmedi). Klavye odağı `:focus-visible` ile toggle üzerinde gösterilir.
+- `scripts/make-screenshots.mjs` yeni paletle güncellendi; ekran görüntüleri `npm run screenshots` ile gerçek popup/options HTML'inden üretilir. Geçici Firefox profili silinirken oluşan EBUSY hatası tolere edilir; options harness'ında geçişler kapatılır (toggle animasyonu ekran görüntüsünde yarım kalmasın).
+- AMO'daki "Version 1.0.1 already exists" hatası için `manifest.json`, `package.json`, `package-lock.json` ve yayın dokümanları **1.0.2**'ye yükseltildi; `CHANGELOG.md` 1.0.2 bölümü YouTube/WebM özellikleri ve arayüz yenilemesini içerir.
 
 ## Test durumu
 
