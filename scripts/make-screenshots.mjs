@@ -93,7 +93,11 @@ function capture(firefox, htmlPath, outPath, width, height) {
       throw new Error(`Firefox did not produce ${outPath}\n${res.stdout || ''}\n${res.stderr || ''}`);
     }
   } finally {
-    fs.rmSync(profile, { recursive: true, force: true });
+    try {
+      fs.rmSync(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 });
+    } catch (e) {
+      /* Firefox can hold profile files for a moment after exiting; the temp profile is harmless. */
+    }
   }
 }
 
@@ -369,23 +373,21 @@ function optionsHarness(name, lang, settings) {
 /* ------------------------------------------------------------------ */
 
 const CHECK_SVG =
-  '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#e0e7ff"/><path d="M7.3 12.4l3.1 3.1 6.3-7" fill="none" stroke="#4f46e5" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="6" fill="#e5ebfa"/><path d="M7.2 12.4l3.2 3.2 6.4-7.2" fill="none" stroke="#1d54d4" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 const LOCK_SVG =
-  '<svg viewBox="0 0 24 24" width="11" height="11" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5" fill="#94a3b8"/><path d="M8.2 10.5V7.8a3.8 3.8 0 017.6 0v2.7" fill="none" stroke="#94a3b8" stroke-width="2.2"/></svg>';
+  '<svg viewBox="0 0 24 24" width="11" height="11" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5" fill="#8a8d84"/><path d="M8.2 10.5V7.8a3.8 3.8 0 017.6 0v2.7" fill="none" stroke="#8a8d84" stroke-width="2.2"/></svg>';
 
 const BASE_CSS = `
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
-body { font-family: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif; color: #0f172a; -webkit-font-smoothing: antialiased; }
-.scene { position: relative; overflow: hidden; display: flex; align-items: center; justify-content: space-between; background:
-  radial-gradient(900px 560px at 86% 4%, rgba(99, 102, 241, 0.20), transparent 62%),
-  radial-gradient(820px 520px at 0% 100%, rgba(16, 185, 129, 0.16), transparent 58%),
-  linear-gradient(180deg, #fbfcff 0%, #edf1fb 100%); }
+body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif; color: #1d1f1c; -webkit-font-smoothing: antialiased; }
+.scene { position: relative; overflow: hidden; display: flex; align-items: center; justify-content: space-between;
+  background: linear-gradient(180deg, #f3f1ea 0%, #eceae2 100%); }
 .scene::before { content: ""; position: absolute; inset: 0; pointer-events: none;
-  background-image: radial-gradient(rgba(15, 23, 42, 0.10) 1.1px, transparent 1.1px); background-size: 28px 28px;
-  -webkit-mask-image: linear-gradient(100deg, rgba(0,0,0,.65) 0%, rgba(0,0,0,0) 54%);
-  mask-image: linear-gradient(100deg, rgba(0,0,0,.65) 0%, rgba(0,0,0,0) 54%); }
+  background-image: linear-gradient(90deg, rgba(29, 31, 28, 0.055) 1px, transparent 1px); background-size: 72px 100%;
+  -webkit-mask-image: linear-gradient(90deg, rgba(0,0,0,.75) 0%, rgba(0,0,0,0) 62%);
+  mask-image: linear-gradient(90deg, rgba(0,0,0,.75) 0%, rgba(0,0,0,0) 62%); }
 .scene.popup-shot { width: 1280px; height: 800px; padding: 0 62px 0 74px; gap: 34px; }
 .scene.options-shot { width: 1280px; height: 800px; padding: 0 34px 0 62px; gap: 30px; }
 .scene.social { width: 1280px; height: 640px; padding: 0 52px 0 66px; gap: 34px; }
@@ -393,37 +395,38 @@ body { font-family: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Aria
 .options-shot .copy { width: 532px; }
 .social .copy { width: 690px; }
 .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 30px; }
-.brand img { width: 54px; height: 54px; border-radius: 14px; box-shadow: 0 10px 22px -10px rgba(79, 70, 229, 0.65); }
-.brand-name { display: block; font-size: 21px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.1; }
-.brand-sub { display: block; margin-top: 3px; font-size: 12.5px; font-weight: 700; color: #4f46e5; letter-spacing: 0.06em; text-transform: uppercase; }
-h1 { margin: 0 0 18px; font-size: 48px; line-height: 1.07; letter-spacing: -0.035em; font-weight: 800; }
+.brand img { width: 52px; height: 52px; border-radius: 12px; box-shadow: 0 12px 24px -14px rgba(29, 31, 28, 0.55); }
+.brand-name { display: block; font-size: 21px; font-weight: 800; letter-spacing: -0.025em; line-height: 1.1; }
+.brand-sub { display: block; margin-top: 3px; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 10.5px; font-weight: 700; color: #1d54d4; letter-spacing: 0.12em; text-transform: uppercase; }
+h1 { margin: 0 0 18px; font-size: 48px; line-height: 1.07; letter-spacing: -0.04em; font-weight: 800; }
 .options-shot h1 { font-size: 44px; }
-h1 .accent { color: #4f46e5; }
-h1 .green { color: #0f9d6b; }
-.lead { margin: 0 0 25px; max-width: 565px; font-size: 17.5px; line-height: 1.5; color: #475569; }
+h1 .accent { color: #1d54d4; }
+h1 .green { color: #167a55; }
+.lead { margin: 0 0 25px; max-width: 565px; font-size: 17.5px; line-height: 1.5; color: #5c5f58; }
 .options-shot .lead { font-size: 16.5px; }
 .points { list-style: none; margin: 0 0 27px; padding: 0; display: flex; flex-direction: column; gap: 13px; }
-.points li { display: flex; align-items: flex-start; gap: 11px; max-width: 580px; font-size: 15.5px; line-height: 1.42; font-weight: 500; color: #1e293b; }
+.points li { display: flex; align-items: flex-start; gap: 11px; max-width: 580px; font-size: 15.5px; line-height: 1.42; font-weight: 500; color: #2a2c28; }
 .options-shot .points li { font-size: 15px; }
 .points svg { flex: 0 0 auto; margin-top: 1px; }
-.foot { margin: 0; font-size: 12.5px; font-weight: 600; letter-spacing: 0.02em; color: #64748b; }
+.foot { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: 0.01em; color: #7d8077; }
 .preview { position: relative; z-index: 1; flex: 0 0 auto; }
-.browser { background: #fff; border: 1px solid #d8deeb; border-radius: 16px; overflow: hidden;
-  box-shadow: 0 42px 72px -32px rgba(15, 23, 42, 0.40), 0 16px 30px -18px rgba(15, 23, 42, 0.22); }
-.chrome { height: 38px; display: flex; align-items: center; gap: 6px; padding: 0 13px; background: #f1f3f9; border-bottom: 1px solid #e2e5ef; }
-.dot { flex: 0 0 auto; width: 9px; height: 9px; border-radius: 50%; background: #cbd2e1; }
-.urlbar { flex: 1 1 auto; min-width: 0; height: 24px; margin-left: 8px; padding: 0 9px; border: 1px solid #e2e5ef; border-radius: 7px; background: #fff;
-  display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 500; color: #64748b; white-space: nowrap; overflow: hidden; }
+.browser { background: #fbfaf6; border: 1px solid #d5d0c4; border-radius: 12px; overflow: hidden;
+  box-shadow: 0 34px 64px -34px rgba(29, 31, 28, 0.48), 0 10px 24px -16px rgba(29, 31, 28, 0.22); }
+.chrome { height: 38px; display: flex; align-items: center; gap: 6px; padding: 0 13px; background: #e9e6dd; border-bottom: 1px solid #d9d5ca; }
+.dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: #bfbbae; }
+.urlbar { flex: 1 1 auto; min-width: 0; height: 24px; margin-left: 8px; padding: 0 9px; border: 1px solid #dcd8cd; border-radius: 5px; background: #fbfaf6;
+  display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 500; color: #62655e; white-space: nowrap; overflow: hidden; }
 .urlbar svg { flex: 0 0 auto; }
-iframe { display: block; border: 0; background: #f6f7fb; }
+iframe { display: block; border: 0; background: #f2f0e9; }
 .social .brand { margin-bottom: 24px; }
-.social .brand img { width: 60px; height: 60px; border-radius: 16px; }
+.social .brand img { width: 58px; height: 58px; border-radius: 14px; }
 .social .brand-name { font-size: 25px; }
 .social h1 { margin-bottom: 14px; font-size: 62px; line-height: 1.04; }
 .social .lead { margin-bottom: 24px; max-width: 620px; font-size: 19px; }
 .pills { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 22px; }
-.pill { display: inline-flex; align-items: center; padding: 6px 12px; border-radius: 99px; font-size: 13px; font-weight: 700; color: #3730a3; background: rgba(99, 102, 241, 0.12); border: 1px solid rgba(99, 102, 241, 0.22); }
-.pill.green { color: #0b7a55; background: rgba(16, 185, 129, 0.13); border-color: rgba(16, 185, 129, 0.25); }
+.pill { display: inline-flex; align-items: center; padding: 5px 10px; border-radius: 4px; border: 1px solid rgba(29, 31, 28, 0.24); background: transparent;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 11px; font-weight: 600; letter-spacing: 0.02em; color: #2a2c28; }
+.pill.green { color: #167a55; border-color: rgba(22, 122, 85, 0.38); }
 `;
 
 function composite({ cls, iconHref, brandSub, heading, lead, points, foot, iframeSrc, frameWidth, iframeHeight, urlLabel, pills }) {
@@ -513,7 +516,7 @@ function main() {
         foot: 'Firefox 142+ · Manifest V3 · DRM-protected and live streams are refused',
         iframeSrc: 'popup/shot-hero-en.html',
         frameWidth: 420,
-        iframeHeight: 738,
+        iframeHeight: 752,
         urlLabel: 'example.org/watch/aurora',
       }),
     },
@@ -538,7 +541,7 @@ function main() {
         foot: 'Firefox 142+ · Manifest V3 · English &amp; Turkish interface',
         iframeSrc: 'popup/shot-safety.html',
         frameWidth: 420,
-        iframeHeight: 652,
+        iframeHeight: 680,
         urlLabel: 'example.org/watch/streaming-demo',
       }),
     },
@@ -586,7 +589,7 @@ function main() {
         foot: 'Firefox 142+ · Manifest V3 · DRM korumalı ve canlı yayınlar reddedilir',
         iframeSrc: 'popup/shot-hero-tr.html',
         frameWidth: 420,
-        iframeHeight: 738,
+        iframeHeight: 752,
         urlLabel: 'example.org/watch/aurora',
       }),
     },
@@ -610,7 +613,7 @@ function main() {
         foot: 'Firefox 142+ · No tracking · DRM and live streams refused',
         iframeSrc: 'popup/shot-social.html',
         frameWidth: 420,
-        iframeHeight: 548,
+        iframeHeight: 560,
         urlLabel: 'example.org/watch/aurora',
       }),
     },

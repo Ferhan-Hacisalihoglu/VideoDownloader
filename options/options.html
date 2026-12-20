@@ -18,10 +18,13 @@
 
     <form id="form" novalidate>
       <label class="row" for="showAudio">
-        <input type="checkbox" id="showAudio">
         <span class="row-text">
           <strong data-i18n="optShowAudio">Show audio files</strong>
           <small data-i18n="optShowAudioHelp">List audio-only files (MP3, M4A, OGG…) detected on pages.</small>
+        </span>
+        <span class="control">
+          <input type="checkbox" id="showAudio">
+          <span class="toggle" aria-hidden="true"></span>
         </span>
       </label>
 
@@ -34,10 +37,13 @@
       </label>
 
       <label class="row" for="saveAs">
-        <input type="checkbox" id="saveAs">
         <span class="row-text">
           <strong data-i18n="optSaveAs">Always ask where to save</strong>
           <small data-i18n="optSaveAsHelp">Open the save dialog for every download instead of using the default Downloads folder.</small>
+        </span>
+        <span class="control">
+          <input type="checkbox" id="saveAs">
+          <span class="toggle" aria-hidden="true"></span>
         </span>
       </label>
 

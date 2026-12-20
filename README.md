@@ -127,7 +127,7 @@ The add-on ID `mediaharbor@users.noreply.github.com` in `manifest.json` is the p
 ## Build and publish
 
 ```bash
-npm run build                  # creates web-ext-artifacts/mediaharbor-1.0.1.zip
+npm run build                  # creates web-ext-artifacts/mediaharbor-1.0.2.zip
 ```
 
 - **Publishing checklists:** [docs/publishing.md](docs/publishing.md) (English) · [docs/publishing.tr.md](docs/publishing.tr.md) (Türkçe)

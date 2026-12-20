@@ -2,7 +2,7 @@
 
 All notable changes to MediaHarbor are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.0.2] - 2026-12-20
 
 ### Added
 
@@ -25,6 +25,7 @@ All notable changes to MediaHarbor are documented in this file. The format follo
 
 - Download cancellation now also cancels a direct YouTube download that was handed to Firefox's download manager.
 - Extension description in both locales mentions YouTube videos.
+- Redesigned the popup and settings interface: warm neutral surfaces with a cobalt accent, clearer typographic hierarchy, flat hairline cards instead of stacked shadow boxes, restrained status badges and metadata chips, custom toggle switches on the settings page, and refreshed store screenshots/social preview. Version bumped to `1.0.2` so it can be uploaded to AMO without colliding with the existing `1.0.1`.
 
 ### Tests
 
