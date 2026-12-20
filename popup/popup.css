@@ -293,6 +293,11 @@ h2 {
   color: var(--purple);
 }
 
+.badge.youtube {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
 .card-titles {
   min-width: 0;
   flex: 1 1 auto;

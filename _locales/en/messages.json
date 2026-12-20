@@ -4,7 +4,7 @@
     "description": "Extension name shown in Firefox and on addons.mozilla.org."
   },
   "extDescription": {
-    "message": "Detect and download videos, audio and HLS streams from web pages. Open source, local-only, no tracking."
+    "message": "Detect and download videos, audio, HLS streams and YouTube videos from web pages. Open source, local-only, no tracking."
   },
   "refresh": { "message": "Refresh" },
   "settings": { "message": "Settings" },
@@ -42,6 +42,9 @@
   "drmBadge": { "message": "DRM" },
   "drmNotDownloadable": { "message": "This stream is DRM protected and cannot be downloaded." },
   "hlsErrorInfo": { "message": "Playlist details could not be read right now. A download can still be attempted." },
+  "youtubeLoadingInfo": { "message": "Reading YouTube video details…" },
+  "youtubeLoadError": { "message": "Could not read the YouTube video details. Check your connection and press Refresh." },
+  "youtubeUnavailableInfo": { "message": "No downloadable video format was found for this YouTube video. It may be live, region-locked, age-restricted or DRM-protected." },
   "dashInfo": { "message": "MPEG-DASH manifests are detected for reference only. Downloading DASH streams is not supported; copy the URL to use another tool." },
   "startFailed": { "message": "Could not start the download." },
   "cancel": { "message": "Cancel" },
@@ -55,6 +58,10 @@
       "total": { "content": "$2", "example": "42" }
     }
   },
+  "jobDownloadingPercent": {
+    "message": "Downloading… $PERCENT$%",
+    "placeholders": { "percent": { "content": "$1", "example": "42" } }
+  },
   "jobMerging": { "message": "Merging segments…" },
   "jobSaving": { "message": "Saving file…" },
   "jobDone": { "message": "Saved" },
@@ -67,6 +74,8 @@
   "jobErrorNetwork": { "message": "Network error while fetching the stream." },
   "jobErrorTimeout": { "message": "The server took too long to respond." },
   "jobErrorUnsupported": { "message": "This stream format is not supported." },
+  "jobErrorUnavailable": { "message": "This video is not available for download." },
+  "jobErrorNotReady": { "message": "Video details are still loading. Try again in a moment." },
   "jobErrorStart": { "message": "Firefox could not start saving the file." },
   "jobErrorMissing": { "message": "This item is no longer available. Refresh the list." },
   "jobErrorUnknown": { "message": "Download failed." },

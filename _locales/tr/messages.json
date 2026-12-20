@@ -4,7 +4,7 @@
     "description": "Firefox'ta ve addons.mozilla.org'da görünen eklenti adı."
   },
   "extDescription": {
-    "message": "Web sayfalarındaki video, ses ve HLS yayınlarını algılayın ve indirin. Açık kaynak, tamamen yerel, izleme yok."
+    "message": "Web sayfalarındaki video, ses, HLS yayınlarını ve YouTube videolarını algılayın ve indirin. Açık kaynak, tamamen yerel, izleme yok."
   },
   "refresh": { "message": "Yenile" },
   "settings": { "message": "Ayarlar" },
@@ -42,6 +42,9 @@
   "drmBadge": { "message": "DRM" },
   "drmNotDownloadable": { "message": "Bu yayın DRM korumalı olduğu için indirilemez." },
   "hlsErrorInfo": { "message": "Oynatma listesi bilgileri şu anda okunamadı. İndirme yine de denenebilir." },
+  "youtubeLoadingInfo": { "message": "YouTube video bilgileri okunuyor…" },
+  "youtubeLoadError": { "message": "YouTube video bilgileri okunamadı. Bağlantınızı kontrol edip Yenile'ye basın." },
+  "youtubeUnavailableInfo": { "message": "Bu YouTube videosu için indirilebilir bir video biçimi bulunamadı. Video canlı, bölge kısıtlı, yaş kısıtlı veya DRM korumalı olabilir." },
   "dashInfo": { "message": "MPEG-DASH manifestleri yalnızca bilgi amacıyla algılanır. DASH yayınlarını indirmek desteklenmez; başka bir araç kullanmak için URL'yi kopyalayın." },
   "startFailed": { "message": "İndirme başlatılamadı." },
   "cancel": { "message": "İptal" },
@@ -55,6 +58,10 @@
       "total": { "content": "$2", "example": "42" }
     }
   },
+  "jobDownloadingPercent": {
+    "message": "İndiriliyor… %$PERCENT$",
+    "placeholders": { "percent": { "content": "$1", "example": "42" } }
+  },
   "jobMerging": { "message": "Parçalar birleştiriliyor…" },
   "jobSaving": { "message": "Dosya kaydediliyor…" },
   "jobDone": { "message": "Kaydedildi" },
@@ -67,6 +74,8 @@
   "jobErrorNetwork": { "message": "Yayın alınırken ağ hatası oluştu." },
   "jobErrorTimeout": { "message": "Sunucu çok geç yanıt verdi." },
   "jobErrorUnsupported": { "message": "Bu yayın biçimi desteklenmiyor." },
+  "jobErrorUnavailable": { "message": "Bu video indirme için mevcut değil." },
+  "jobErrorNotReady": { "message": "Video bilgileri hâlâ yükleniyor. Biraz sonra tekrar deneyin." },
   "jobErrorStart": { "message": "Firefox dosyayı kaydetmeye başlayamadı." },
   "jobErrorMissing": { "message": "Bu öğe artık mevcut değil. Listeyi yenileyin." },
   "jobErrorUnknown": { "message": "İndirme başarısız oldu." },

@@ -28,6 +28,8 @@ const {
 } = MHUtil;
 const { parsePlaylist, sortVariants, pickAudioRendition, variantLabel, ivForSegment } = MHHls;
 const MHTS = globalThis.MHTS || {};
+const MHYT = globalThis.MHYT || {};
+const MHMP4 = globalThis.MHMP4 || {};
 
 const STATE_KEY = 'tabsState';
 const MAX_ITEMS_PER_TAB = 60;
@@ -284,6 +286,32 @@ function sanitizeItem(i) {
     if (Array.isArray(hlsInfo.audio)) hlsInfo.audio = hlsInfo.audio.map((a) => ({ ...a }));
     delete hlsInfo.variantUrls;
   }
+  let ytInfo = null;
+  if (i.ytInfo) {
+    const src = i.ytInfo;
+    // Playback URLs stay in the background state and are never sent to the
+    // popup; only display metadata and format IDs are included.
+    ytInfo = {
+      videoId: src.videoId || '',
+      title: src.title || '',
+      author: src.author || '',
+      duration: src.duration || 0,
+      live: !!src.live,
+      loading: !!src.loading,
+      error: src.error || '',
+      formats: Array.isArray(src.formats)
+        ? src.formats.map((f) => ({
+            id: f.id,
+            kind: f.kind,
+            height: f.height || 0,
+            fps: f.fps || 0,
+            size: f.size || 0,
+            label: f.label || '',
+            container: f.container || 'mp4',
+          }))
+        : [],
+    };
+  }
   return {
     id: i.id,
     url: i.url,
@@ -297,6 +325,7 @@ function sanitizeItem(i) {
     title: i.title || '',
     pageUrl: i.pageUrl || '',
     hlsInfo,
+    ytInfo,
   };
 }
 
@@ -643,6 +672,215 @@ async function enrichHls(item, tabId) {
 }
 
 /* ------------------------------------------------------------------ */
+/* YouTube detection & player info                                     */
+/* ------------------------------------------------------------------ */
+
+const ytInflight = new Map(); // `${tabId}\n${videoId}` -> Promise
+
+function parseYouTubePageUrl(pageUrl) {
+  if (!MHYT.parseYouTubeUrl) return null;
+  return MHYT.parseYouTubeUrl(pageUrl);
+}
+
+function findYouTubeItem(t, videoId) {
+  if (!t || !Array.isArray(t.order)) return null;
+  for (const id of t.order) {
+    const it = t.items[id];
+    if (it && it.kind === 'youtube' && it.ytInfo && it.ytInfo.videoId === videoId) return it;
+  }
+  return null;
+}
+
+function removeOtherYouTubeItems(tabId, keepVideoId) {
+  const t = tabState(tabId, false);
+  if (!t) return;
+  let removed = false;
+  for (const id of t.order.slice()) {
+    const it = t.items[id];
+    if (it && it.kind === 'youtube' && it.ytInfo && it.ytInfo.videoId !== keepVideoId) {
+      delete t.items[id];
+      removed = true;
+    }
+  }
+  if (removed) {
+    t.order = t.order.filter((id) => !!t.items[id]);
+    persist();
+    updateBadge(tabId);
+    broadcast({ type: 'mediaUpdate', tabId });
+  }
+}
+
+async function fetchYouTubePlayerJson(videoId, client) {
+  const req = MHYT.buildPlayerRequest(videoId, client);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15000);
+  try {
+    let res;
+    try {
+      res = await fetch(req.url, {
+        method: req.method || 'POST',
+        headers: req.headers,
+        body: req.body,
+        credentials: 'omit',
+        cache: 'no-store',
+        signal: ctrl.signal,
+      });
+    } catch (e) {
+      if (ctrl.signal.aborted) throw new JobError('timeout');
+      throw new JobError('network');
+    }
+    if (!res.ok) throw new JobError('http');
+    try {
+      return await res.json();
+    } catch (e) {
+      throw new JobError('unavailable');
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchYouTubeInfo(videoId) {
+  const clients = Array.isArray(MHYT.CLIENTS) && MHYT.CLIENTS.length ? MHYT.CLIENTS : [undefined];
+  let lastError = 'unavailable';
+  for (const client of clients) {
+    let data;
+    try {
+      data = await fetchYouTubePlayerJson(videoId, client);
+    } catch (e) {
+      lastError = codeOfError(e);
+      continue;
+    }
+    const parsed = MHYT.parseYouTubePlayerResponse(data, videoId);
+    if (parsed && parsed.ok) return parsed.video;
+    lastError = (parsed && parsed.error) || 'unavailable';
+    // Live and DRM refusals will not change with another client.
+    if (lastError === 'live' || lastError === 'drm') break;
+  }
+  throw new JobError(lastError);
+}
+
+async function ensureYouTubeItem(tabId, pageUrl, hintTitle) {
+  const parsed = parseYouTubePageUrl(pageUrl);
+  if (!parsed) return null;
+  await ready;
+  const t = tabState(tabId, true);
+  if (!t) return null;
+  if (t.dismissed && t.dismissed[parsed.url]) return null;
+
+  const existing = findYouTubeItem(t, parsed.videoId);
+  const now = Date.now();
+  if (existing && existing.ytInfo) {
+    if (existing.ytInfo.loading) return existing;
+    if (!existing.ytInfo.error && Array.isArray(existing.ytInfo.formats) && existing.ytInfo.formats.length) return existing;
+    if (!existing.ytInfo.error && existing.ytInfo.live && existing.ytInfo.triedAt && now - existing.ytInfo.triedAt < 5000) {
+      return existing;
+    }
+    if (existing.ytInfo.error && existing.ytInfo.triedAt && now - existing.ytInfo.triedAt < 5000) return existing;
+  }
+
+  removeOtherYouTubeItems(tabId, parsed.videoId);
+
+  const item =
+    existing || {
+      id: hashString(parsed.url),
+      url: parsed.url,
+      kind: 'youtube',
+      source: 'page',
+      type: 'video',
+      contentType: 'video/mp4',
+      size: 0,
+      resolution: 0,
+      duration: 0,
+      pageUrl: /^https?:\/\//i.test(pageUrl) ? pageUrl : parsed.url,
+      title: hintTitle || '',
+      firstSeen: Date.now(),
+      ytInfo: null,
+    };
+  if (!existing) {
+    t.items[item.id] = item;
+    t.order.unshift(item.id);
+    while (t.order.length > MAX_ITEMS_PER_TAB) {
+      const oldId = t.order.pop();
+      delete t.items[oldId];
+    }
+  }
+  if (hintTitle && !item.title) item.title = hintTitle;
+  if (parsed.url && !item.pageUrl) item.pageUrl = parsed.url;
+  const prevInfo = existing && existing.ytInfo ? existing.ytInfo : null;
+  item.ytInfo = {
+    videoId: parsed.videoId,
+    title: (prevInfo && prevInfo.title) || '',
+    author: (prevInfo && prevInfo.author) || '',
+    duration: (prevInfo && prevInfo.duration) || 0,
+    live: false,
+    loading: true,
+    error: '',
+    triedAt: (prevInfo && prevInfo.triedAt) || 0,
+    formats: prevInfo && Array.isArray(prevInfo.formats) ? prevInfo.formats : [],
+  };
+  persist();
+  updateBadge(tabId);
+  broadcast({ type: 'mediaUpdate', tabId });
+
+  const key = tabId + '\n' + parsed.videoId;
+  let inflight = ytInflight.get(key);
+  if (!inflight) {
+    inflight = (async () => {
+      try {
+        const info = await fetchYouTubeInfo(parsed.videoId);
+        const ts = tabState(tabId, false);
+        const current = ts && ts.items[item.id];
+        if (!current || current !== item) return;
+        let maxHeight = 0;
+        for (const f of info.formats || []) maxHeight = Math.max(maxHeight, Number(f.height) || 0);
+        item.title = info.title || item.title || (ts && ts.title) || hintTitle || '';
+        item.duration = info.duration || item.duration || 0;
+        item.resolution = maxHeight || item.resolution || 0;
+        item.ytInfo = {
+          videoId: info.videoId || parsed.videoId,
+          title: info.title || '',
+          author: info.author || '',
+          duration: info.duration || 0,
+          live: !!info.live,
+          loading: false,
+          error: '',
+          triedAt: Date.now(),
+          formats: Array.isArray(info.formats) ? info.formats : [],
+        };
+      } catch (e) {
+        const ts = tabState(tabId, false);
+        const current = ts && ts.items[item.id];
+        if (!current || current !== item) return;
+        item.ytInfo = {
+          ...(item.ytInfo || {}),
+          videoId: parsed.videoId,
+          loading: false,
+          error: codeOfError(e),
+          triedAt: Date.now(),
+          formats: [],
+        };
+      } finally {
+        ytInflight.delete(key);
+        persist();
+        updateBadge(tabId);
+        broadcast({ type: 'mediaUpdate', tabId });
+      }
+    })();
+    ytInflight.set(key, inflight);
+  }
+  return item;
+}
+
+function kickYouTubeDetection(tabId, pageUrl, title) {
+  if (!pageUrl || !MHYT.isYouTubeUrl || !MHYT.isYouTubeUrl(pageUrl)) return;
+  if (!parseYouTubePageUrl(pageUrl)) return;
+  ensureYouTubeItem(tabId, pageUrl, title || '').catch((e) => {
+    console.warn('[MediaHarbor] youtube detect', e);
+  });
+}
+
+/* ------------------------------------------------------------------ */
 /* webRequest detection                                                */
 /* ------------------------------------------------------------------ */
 
@@ -701,6 +939,9 @@ function handleHeaders(details) {
     if (!/^https?:\/\//i.test(url)) return;
     if (details.statusCode < 200 || details.statusCode >= 400) return;
     if (url.startsWith(api.runtime.getURL(''))) return;
+    // YouTube serves its player through range/adaptive googlevideo chunks;
+    // those are not standalone files and must never be listed as downloads.
+    if (MHYT.isYouTubeChunkUrl && MHYT.isYouTubeChunkUrl(url)) return;
 
     const ct = headerValue(details.responseHeaders, 'content-type');
     const baseCt = baseContentType(ct);
@@ -869,6 +1110,7 @@ async function handlePageMedia(msg, sender) {
   const candidates = Array.isArray(msg.items) ? msg.items : [];
   for (const cand of candidates) {
     if (!cand || typeof cand.url !== 'string') continue;
+    if (MHYT.isYouTubeChunkUrl && MHYT.isYouTubeChunkUrl(cand.url)) continue;
     const kind = classifyUrl(cand.url);
     if (kind === 'segment') continue;
     const resolvedKind = kind === 'hls' ? 'hls' : kind === 'dash' ? 'dash' : 'direct';
@@ -882,6 +1124,11 @@ async function handlePageMedia(msg, sender) {
       pageUrl: pageUrl || t.pageUrl || '',
       title: '',
     });
+  }
+  // A YouTube video page (including an embedded player in an iframe) is
+  // resolved through the player API instead of the raw chunk requests above.
+  if (pageUrl && parseYouTubePageUrl(pageUrl)) {
+    kickYouTubeDetection(tabId, pageUrl, isTop ? title || t.title : '');
   }
   updateBadge(tabId);
 }
@@ -990,11 +1237,18 @@ async function handleCancelJob(jobId) {
     job.state = 'canceled';
     job.finishedAt = Date.now();
     try {
-      job.controller.abort();
+      if (job.controller) job.controller.abort();
     } catch (e) {
       /* ignore */
     }
     broadcastJob(job);
+    if (job.downloadId) {
+      try {
+        await api.downloads.cancel(job.downloadId);
+      } catch (e) {
+        /* ignore */
+      }
+    }
     return { ok: true };
   }
   if (job.state === 'saving' && job.downloadId) {
@@ -1082,6 +1336,405 @@ async function handleDownloadDirect(tabId, itemId, hintTitle) {
   downloadJobs.set(downloadId, job.id);
   broadcastJob(job);
   return { ok: true, jobId: job.id, job: publicJob(job) };
+}
+
+async function handleStartYoutube(tabId, itemId, formatId, hintTitle) {
+  await ready;
+  const t = tabState(tabId, false);
+  const item = t && t.items[itemId];
+  if (!item) return { ok: false, error: 'missing' };
+  if (item.kind !== 'youtube') return { ok: false, error: 'unsupported' };
+  const info = item.ytInfo || {};
+  if (info.loading) return { ok: false, error: 'notReady' };
+  if (info.error) return { ok: false, error: info.error };
+  if (info.live) return { ok: false, error: 'live' };
+  const formats = Array.isArray(info.formats) ? info.formats : [];
+  if (!formats.length) return { ok: false, error: 'unsupported' };
+  let fmt = null;
+  if (typeof formatId === 'string' && formatId) fmt = formats.find((f) => f && f.id === formatId) || null;
+  if (!fmt) fmt = formats[0];
+  if (!fmt) return { ok: false, error: 'unsupported' };
+
+  const title = info.title || item.title || t.title || hintTitle || 'YouTube video';
+  const resolution = Number(fmt.height) || item.resolution || 0;
+  const isWebm = fmt.container === 'webm';
+  const container = isWebm ? 'webm' : 'mp4';
+  const mimeType = isWebm ? 'video/webm' : 'video/mp4';
+  const filename = buildMediaFilename(
+    { title, url: item.url, resolution, type: 'video', contentType: mimeType },
+    '.' + container
+  );
+
+  pruneJobs();
+
+  if (fmt.kind === 'direct') {
+    if (typeof fmt.url !== 'string' || !/^https?:\/\//i.test(fmt.url)) return { ok: false, error: 'unsupported' };
+    const job = {
+      id: newJobId(),
+      type: 'youtube',
+      tabId,
+      state: 'downloading',
+      done: 0,
+      total: Number(fmt.size) || 0,
+      bytes: 0,
+      title,
+      filename,
+      resolution,
+      createdAt: Date.now(),
+      controller: null,
+    };
+    let downloadId;
+    try {
+      downloadId = await api.downloads.download({
+        url: fmt.url,
+        filename,
+        conflictAction: 'uniquify',
+        ...(settings.saveAs ? { saveAs: true } : {}),
+      });
+    } catch (e) {
+      job.state = 'error';
+      job.error = 'start';
+      job.errorDetail = String((e && e.message) || e || '');
+      job.finishedAt = Date.now();
+      jobs.set(job.id, job);
+      broadcastJob(job);
+      return { ok: false, error: 'start', message: job.errorDetail };
+    }
+    job.downloadId = downloadId;
+    jobs.set(job.id, job);
+    downloadJobs.set(downloadId, job.id);
+    broadcastJob(job);
+    return { ok: true, jobId: job.id, job: publicJob(job) };
+  }
+
+  if (fmt.kind !== 'mux') return { ok: false, error: 'unsupported' };
+  if (typeof fmt.videoUrl !== 'string' || typeof fmt.audioUrl !== 'string') return { ok: false, error: 'unsupported' };
+  if (isWebm) {
+    if (!MHWebM || typeof MHWebM.muxWebmBlobs !== 'function') return { ok: false, error: 'unsupported' };
+  } else if (!MHMP4 || typeof MHMP4.muxFragmentedMp4Parts !== 'function') {
+    return { ok: false, error: 'unsupported' };
+  }
+
+  const job = {
+    id: newJobId(),
+    type: 'youtube',
+    tabId,
+    state: 'preparing',
+    done: 0,
+    total: (Number(fmt.videoSize) || 0) + (Number(fmt.audioSize) || 0),
+    bytes: 0,
+    title,
+    filename,
+    resolution,
+    createdAt: Date.now(),
+    controller: new AbortController(),
+  };
+  jobs.set(job.id, job);
+  broadcastJob(job);
+
+  runYouTubeMuxJob(job, fmt, filename).catch((err) => {
+    job.state = 'error';
+    job.error = codeOfError(err);
+    job.errorDetail = String((err && err.message) || err || '');
+    job.finishedAt = Date.now();
+    broadcastJob(job);
+  });
+
+  return { ok: true, jobId: job.id, job: publicJob(job) };
+}
+
+async function fetchStreamBytes(url, opts = {}) {
+  const { signal, expectedSize = 0, onProgress } = opts;
+  const retries = 2;
+  let lastErr = null;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    if (signal && signal.aborted) throw abortError();
+    try {
+      let res;
+      try {
+        res = await fetch(url, { credentials: 'omit', cache: 'no-store', signal });
+      } catch (e) {
+        if (signal && signal.aborted) throw abortError();
+        throw new JobError('network');
+      }
+      if (!res.ok) {
+        const retryable = res.status >= 500 || res.status === 429 || res.status === 408;
+        throw new JobError(retryable ? 'network' : 'http');
+      }
+      const headerLen =
+        res.headers && typeof res.headers.get === 'function'
+          ? parseInt(res.headers.get('content-length') || '0', 10) || 0
+          : 0;
+      const capacity = headerLen > 0 ? headerLen : expectedSize > 0 ? expectedSize : 0;
+      let out = capacity > 0 && capacity <= 512 * 1024 * 1024 ? new Uint8Array(capacity) : null;
+      const chunks = out ? null : [];
+      let loaded = 0;
+      if (onProgress) onProgress(0);
+      const append = (value) => {
+        if (!value || !value.byteLength) return;
+        if (out) {
+          if (loaded + value.byteLength > out.byteLength) {
+            const grown = new Uint8Array(Math.max(out.byteLength * 2, loaded + value.byteLength));
+            grown.set(out.subarray(0, loaded), 0);
+            out = grown;
+          }
+          out.set(value, loaded);
+        } else {
+          chunks.push(value.slice());
+        }
+        loaded += value.byteLength;
+        if (onProgress) onProgress(loaded);
+      };
+      if (res.body && typeof res.body.getReader === 'function') {
+        const reader = res.body.getReader();
+        for (;;) {
+          if (signal && signal.aborted) {
+            try {
+              await reader.cancel();
+            } catch (e) {
+              /* ignore */
+            }
+            throw abortError();
+          }
+          let step;
+          try {
+            step = await reader.read();
+          } catch (e) {
+            if (signal && signal.aborted) throw abortError();
+            if (e && e.name === 'AbortError') throw e;
+            throw new JobError('network');
+          }
+          if (!step || step.done) break;
+          append(step.value);
+        }
+      } else {
+        const buf = new Uint8Array(await res.arrayBuffer());
+        append(buf);
+      }
+      if (!loaded) throw new JobError('empty');
+      if (!out) {
+        out = new Uint8Array(loaded);
+        let off = 0;
+        for (const c of chunks) {
+          out.set(c, off);
+          off += c.byteLength;
+        }
+      } else if (loaded !== out.byteLength) {
+        out = out.subarray(0, loaded);
+      }
+      return out;
+    } catch (e) {
+      if (signal && signal.aborted) throw abortError();
+      if (e && e.name === 'AbortError') throw abortError();
+      lastErr = e instanceof JobError ? e : new JobError('network');
+      if (lastErr.code !== 'network' || attempt === retries) break;
+      if (onProgress) onProgress(0);
+      await sleep(300 * (attempt + 1));
+    }
+  }
+  throw lastErr || new JobError('network');
+}
+
+async function fetchStreamBlob(url, opts = {}) {
+  // High-resolution adaptive streams can be several hundred megabytes or
+  // larger. Instead of keeping one huge contiguous Uint8Array in JS memory,
+  // small network chunks are compacted into browser-managed Blobs (which
+  // Firefox can spill to disk) in batches.
+  const { signal, onProgress } = opts;
+  const retries = 2;
+  const BATCH_BYTES = 8 * 1024 * 1024;
+  let lastErr = null;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    if (signal && signal.aborted) throw abortError();
+    try {
+      let res;
+      try {
+        res = await fetch(url, { credentials: 'omit', cache: 'no-store', signal });
+      } catch (e) {
+        if (signal && signal.aborted) throw abortError();
+        throw new JobError('network');
+      }
+      if (!res.ok) {
+        const retryable = res.status >= 500 || res.status === 429 || res.status === 408;
+        throw new JobError(retryable ? 'network' : 'http');
+      }
+      const blobs = [];
+      let batch = [];
+      let batchBytes = 0;
+      let loaded = 0;
+      if (onProgress) onProgress(0);
+      const flush = () => {
+        if (!batch.length) return;
+        blobs.push(new Blob(batch));
+        batch = [];
+        batchBytes = 0;
+      };
+      const append = (value) => {
+        if (!value || !value.byteLength) return;
+        batch.push(value);
+        batchBytes += value.byteLength;
+        loaded += value.byteLength;
+        if (batchBytes >= BATCH_BYTES) flush();
+        if (onProgress) onProgress(loaded);
+      };
+      if (res.body && typeof res.body.getReader === 'function') {
+        const reader = res.body.getReader();
+        for (;;) {
+          if (signal && signal.aborted) {
+            try {
+              await reader.cancel();
+            } catch (e) {
+              /* ignore */
+            }
+            throw abortError();
+          }
+          let step;
+          try {
+            step = await reader.read();
+          } catch (e) {
+            if (signal && signal.aborted) throw abortError();
+            if (e && e.name === 'AbortError') throw e;
+            throw new JobError('network');
+          }
+          if (!step || step.done) break;
+          append(step.value);
+        }
+      } else {
+        const buf = new Uint8Array(await res.arrayBuffer());
+        append(buf);
+      }
+      if (!loaded) throw new JobError('empty');
+      flush();
+      return { blob: new Blob(blobs, { type: 'video/webm' }), size: loaded };
+    } catch (e) {
+      if (signal && signal.aborted) throw abortError();
+      if (e && e.name === 'AbortError') throw abortError();
+      lastErr = e instanceof JobError ? e : new JobError('network');
+      if (lastErr.code !== 'network' || attempt === retries) break;
+      if (onProgress) onProgress(0);
+      await sleep(300 * (attempt + 1));
+    }
+  }
+  throw lastErr || new JobError('network');
+}
+
+async function runYouTubeMuxJob(job, fmt, filename) {
+  const signal = job.controller.signal;
+  try {
+    job.state = 'downloading';
+    job.bytes = 0;
+    job.total = (Number(fmt.videoSize) || 0) + (Number(fmt.audioSize) || 0);
+    broadcastJob(job);
+
+    const progress = { video: 0, audio: 0 };
+    let lastBroadcast = 0;
+    const reporter = (name) => (loaded) => {
+      progress[name] = Number(loaded) || 0;
+      job.bytes = progress.video + progress.audio;
+      const now = Date.now();
+      if (now - lastBroadcast > 200) {
+        lastBroadcast = now;
+        broadcastJob(job);
+      }
+    };
+
+    const isWebm = fmt.container === 'webm';
+    let blob;
+
+    if (isWebm) {
+      const [videoRes, audioRes] = await Promise.all([
+        fetchStreamBlob(fmt.videoUrl, {
+          signal,
+          onProgress: reporter('video'),
+        }),
+        fetchStreamBlob(fmt.audioUrl, {
+          signal,
+          onProgress: reporter('audio'),
+        }),
+      ]);
+      if (signal.aborted) throw abortError();
+
+      job.total = videoRes.size + audioRes.size;
+      job.bytes = job.total;
+      job.state = 'merging';
+      broadcastJob(job);
+
+      try {
+        blob = await MHWebM.muxWebmBlobs(videoRes.blob, audioRes.blob);
+      } catch (e) {
+        // Fall back to the in-memory muxer for unusual WebM layouts, or to
+        // report a clear error for streams that are not valid WebM.
+        try {
+          const videoBytes = new Uint8Array(await videoRes.blob.arrayBuffer());
+          const audioBytes = new Uint8Array(await audioRes.blob.arrayBuffer());
+          blob = new Blob(MHWebM.muxWebmParts(videoBytes, audioBytes), { type: 'video/webm' });
+        } catch (e2) {
+          throw new JobError('unsupported');
+        }
+      }
+    } else {
+      const [videoBytes, audioBytes] = await Promise.all([
+        fetchStreamBytes(fmt.videoUrl, {
+          signal,
+          expectedSize: Number(fmt.videoSize) || 0,
+          onProgress: reporter('video'),
+        }),
+        fetchStreamBytes(fmt.audioUrl, {
+          signal,
+          expectedSize: Number(fmt.audioSize) || 0,
+          onProgress: reporter('audio'),
+        }),
+      ]);
+      if (signal.aborted) throw abortError();
+
+      job.total = videoBytes.byteLength + audioBytes.byteLength;
+      job.bytes = job.total;
+      job.state = 'merging';
+      broadcastJob(job);
+
+      let parts;
+      try {
+        parts = MHMP4.muxFragmentedMp4Parts(videoBytes, audioBytes);
+      } catch (e) {
+        throw new JobError('unsupported');
+      }
+      blob = new Blob(parts, { type: 'video/mp4' });
+      parts.length = 0;
+    }
+
+    const blobUrl = URL.createObjectURL(blob);
+    job.filename = filename;
+
+    let downloadId;
+    try {
+      downloadId = await api.downloads.download({
+        url: blobUrl,
+        filename,
+        conflictAction: 'uniquify',
+        ...(settings.saveAs ? { saveAs: true } : {}),
+      });
+    } catch (e) {
+      URL.revokeObjectURL(blobUrl);
+      throw new JobError('start');
+    }
+    job.blobUrl = blobUrl;
+    job.downloadId = downloadId;
+    downloadJobs.set(downloadId, job.id);
+    job.state = 'saving';
+    broadcastJob(job);
+  } catch (err) {
+    if (signal.aborted || (err && err.name === 'AbortError')) {
+      job.state = 'canceled';
+      job.finishedAt = Date.now();
+      broadcastJob(job);
+      return;
+    }
+    job.state = 'error';
+    job.error = codeOfError(err);
+    job.errorDetail = String((err && err.message) || err || '');
+    job.finishedAt = Date.now();
+    broadcastJob(job);
+  }
 }
 
 async function handleStartHls(tabId, itemId, variantUrl, hintTitle) {
@@ -1360,7 +2013,7 @@ api.downloads.onChanged.addListener((delta) => {
 /* Popup API                                                           */
 /* ------------------------------------------------------------------ */
 
-async function handleGetMedia(tabId) {
+async function handleGetMedia(tabId, hintPageUrl) {
   await ready;
   try {
     await Promise.race([
@@ -1372,6 +2025,19 @@ async function handleGetMedia(tabId) {
   }
 
   let t = tabState(tabId, false);
+  let ytPageUrl = (t && t.pageUrl) || '';
+  if (!ytPageUrl && typeof hintPageUrl === 'string' && /^https?:\/\//i.test(hintPageUrl)) {
+    ytPageUrl = hintPageUrl;
+  }
+  if (ytPageUrl && parseYouTubePageUrl(ytPageUrl)) {
+    try {
+      await ensureYouTubeItem(tabId, ytPageUrl, (t && t.title) || '');
+    } catch (e) {
+      /* the item still carries the error state */
+    }
+  }
+
+  t = tabState(tabId, false);
   let items = t ? t.order.map((id) => t.items[id]).filter(Boolean) : [];
   const now = Date.now();
   const pending = items.filter(
@@ -1384,6 +2050,7 @@ async function handleGetMedia(tabId) {
   const minBytes = Math.max(0, Number(settings.minSizeKB) || 0) * 1024;
   const list = [];
   for (const i of items) {
+    if (MHYT.isYouTubeChunkUrl && MHYT.isYouTubeChunkUrl(i.url)) continue;
     if (!settings.showAudio && i.kind === 'direct' && i.type === 'audio') continue;
     if (i.kind === 'direct' && minBytes > 0 && i.size > 0 && i.size < minBytes) continue;
     list.push(sanitizeItem(i));
@@ -1445,7 +2112,7 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   let work;
   switch (msg.type) {
     case 'getMedia':
-      work = handleGetMedia(msg.tabId);
+      work = handleGetMedia(msg.tabId, msg.pageUrl);
       break;
     case 'getJobs':
       work = handleGetJobs(msg.tabId);
@@ -1455,6 +2122,9 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       break;
     case 'startHls':
       work = handleStartHls(msg.tabId, msg.id, msg.variantUrl, msg.title);
+      break;
+    case 'startYoutube':
+      work = handleStartYoutube(msg.tabId, msg.id, msg.formatId, msg.title);
       break;
     case 'cancelJob':
       work = handleCancelJob(msg.jobId);
@@ -1477,19 +2147,43 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 api.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   ready.then(() => {
-    const t = tabState(tabId, false);
     if (changeInfo.status === 'loading') {
       const u = changeInfo.url || (tab && tab.url) || '';
       if (/^https?:\/\//i.test(u)) {
         resetTab(tabId, stripHash(u));
+        const fresh = tabState(tabId, true);
+        if (fresh) {
+          fresh.pageUrl = u;
+          persist();
+        }
+        kickYouTubeDetection(tabId, u, (tab && tab.title) || '');
       }
       return;
     }
+    if (typeof changeInfo.url === 'string' && /^https?:\/\//i.test(changeInfo.url)) {
+      const u = changeInfo.url;
+      let cur = tabState(tabId, false);
+      const changed = !cur || !cur.pageUrl || stripHash(cur.pageUrl) !== stripHash(u);
+      if (changed) {
+        if (parseYouTubePageUrl(u)) {
+          // YouTube navigates between videos without a full page load.
+          resetTab(tabId, null);
+          cur = tabState(tabId, true);
+          if (cur) {
+            cur.pageUrl = u;
+            persist();
+          }
+          kickYouTubeDetection(tabId, u, (tab && tab.title) || '');
+        } else if (cur) {
+          cur.pageUrl = u;
+          persist();
+        }
+      }
+    }
+    const t = tabState(tabId, false);
     if (changeInfo.title && changeInfo.title !== (t ? t.title : '')) {
-      const ts = tabState(tabId, false);
-      // Only track titles for tabs where we already collected media
-      if (ts) {
-        ts.title = changeInfo.title;
+      if (t) {
+        t.title = changeInfo.title;
         persist();
       }
     }

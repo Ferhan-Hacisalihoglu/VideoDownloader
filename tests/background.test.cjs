@@ -112,9 +112,32 @@ globalThis.browser = browser;
  */
 const realFetch = globalThis.fetch;
 const fetchLog = [];
+const ytMock = { responder: null, requests: [] };
 globalThis.fetch = async (input, init = {}) => {
   const url = typeof input === 'string' ? input : input && input.url ? input.url : String(input);
-  let options = init || {};
+  let options = { ...(init || {}) };
+  if (/^https:\/\/www\.youtube\.com\/youtubei\/v1\/player/i.test(url)) {
+    let body = {};
+    try {
+      body = JSON.parse(options.body || '{}');
+    } catch (e) {
+      body = {};
+    }
+    const clientName = body && body.context && body.context.client ? body.context.client.clientName : '';
+    ytMock.requests.push({ videoId: body.videoId, clientName });
+    if (ytMock.responder) {
+      const out = await ytMock.responder(body, options);
+      if (out instanceof Response) return out;
+      if (typeof out === 'string') {
+        return new Response(out, { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(JSON.stringify(out), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response(JSON.stringify({ playabilityStatus: { status: 'ERROR', reason: 'unmocked' } }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  }
   let referer = null;
   if (/^https?:\/\//i.test(url)) {
     const headers = new Headers(options.headers || {});
@@ -143,9 +166,16 @@ globalThis.fetch = async (input, init = {}) => {
 require('../lib/util.js');
 require('../lib/hls.js');
 require('../lib/ts.js');
+require('../lib/mp4.js');
+require('../lib/webm.js');
+require('../lib/youtube.js');
 require('../background.js');
 const tsLib = require('../lib/ts.js');
+const mp4Lib = require('../lib/mp4.js');
+const webmLib = require('../lib/webm.js');
 const { buildTs, VIDEO_STREAMS, AUDIO_STREAMS, pesStarts } = require('./ts-fixtures.cjs');
+const { buildFmp4 } = require('./mp4-fixtures.cjs');
+const { buildWebm } = require('./webm-fixtures.cjs');
 
 /* ------------------------- helpers ------------------------- */
 
@@ -246,6 +276,7 @@ let baseUrl = '';
 let server = null;
 let refLog = []; // requests under /ref/*: { path, referer }
 let refRoutes = {};
+let ytRoutes = {}; // dynamically registered YouTube stream routes
 
 /** Build the referer-protected stream used by the sniff + referer + mux test. */
 function buildRefRoutes() {
@@ -474,13 +505,17 @@ async function startServer() {
       }, 250);
       return;
     }
-    const route = routes[path];
+    const route = routes[path] || ytRoutes[path];
     if (!route) {
       res.writeHead(404, { 'Content-Type': 'text/plain' });
       res.end('not found');
       return;
     }
-    res.writeHead(200, { 'Content-Type': route.type });
+    const extra = {};
+    if (Buffer.isBuffer(route.body) || typeof route.body === 'string') {
+      extra['Content-Length'] = String(Buffer.byteLength(route.body));
+    }
+    res.writeHead(route.status || 200, { 'Content-Type': route.type, ...extra });
     res.end(route.body);
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -1369,4 +1404,385 @@ test('fMP4 HLS with a separate audio rendition fails cleanly as unsupported', as
   const failed = await waitJob(started.jobId, (j) => j.state === 'error');
   assert.equal(failed.error, 'unsupported');
   assert.equal(env.downloads.length, before, 'no broken file may be saved');
+});
+
+/* ------------------------- YouTube tests ------------------------- */
+
+test('YouTube page: player info, googlevideo chunks ignored, progressive and muxed downloads', async () => {
+  ytMock.requests = [];
+  ytRoutes = {};
+  const videoBytes = buildFmp4({
+    trackId: 1,
+    handler: 'vide',
+    timescale: 90000,
+    fragments: [
+      { seq: 1, decodeTime: 0, payload: 'YT-VIDEO-0' },
+      { seq: 2, decodeTime: 180000, payload: 'YT-VIDEO-1' },
+    ],
+  });
+  const audioBytes = buildFmp4({
+    trackId: 1,
+    handler: 'soun',
+    timescale: 48000,
+    fragments: [
+      { seq: 1, decodeTime: 0, payload: 'YT-AUDIO-0' },
+      { seq: 2, decodeTime: 96000, payload: 'YT-AUDIO-1' },
+    ],
+  });
+  ytRoutes['/yt/progressive-18.mp4'] = { type: 'video/mp4', body: Buffer.from('PROGRESSIVE-MP4-WITH-AUDIO') };
+  ytRoutes['/yt/video-137.mp4'] = { type: 'video/mp4', body: videoBytes };
+  ytRoutes['/yt/audio-140.m4a'] = { type: 'audio/mp4', body: audioBytes };
+
+  ytMock.responder = (body) => {
+    assert.equal(body.videoId, 'dQw4w9WgXcQ');
+    return {
+      playabilityStatus: { status: 'OK' },
+      videoDetails: {
+        videoId: 'dQw4w9WgXcQ',
+        title: 'YouTube: Test / Clip?',
+        author: 'Demo Channel',
+        lengthSeconds: '65',
+      },
+      streamingData: {
+        formats: [
+          {
+            itag: 18,
+            mimeType: 'video/mp4; codecs="avc1.42001E, mp4a.40.2"',
+            qualityLabel: '360p',
+            height: 360,
+            fps: 30,
+            bitrate: 500000,
+            approxDurationMs: '65000',
+            url: baseUrl + '/yt/progressive-18.mp4',
+          },
+        ],
+        adaptiveFormats: [
+          {
+            itag: 137,
+            mimeType: 'video/mp4; codecs="avc1.640028"',
+            height: 1080,
+            fps: 30,
+            bitrate: 4000000,
+            contentLength: String(videoBytes.length),
+            url: baseUrl + '/yt/video-137.mp4',
+          },
+          {
+            itag: 140,
+            mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+            bitrate: 128000,
+            contentLength: String(audioBytes.length),
+            url: baseUrl + '/yt/audio-140.m4a',
+          },
+        ],
+      },
+    };
+  };
+
+  const tabId = makeTab();
+  const pageUrl = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+  notify(
+    {
+      type: 'pageMedia',
+      pageUrl,
+      title: 'YouTube - old tab title',
+      items: [{ url: 'https://rr1---sn-test.googlevideo.com/videoplayback?itag=18', tag: 'VIDEO', resolution: 360 }],
+    },
+    { id: EXT_ID, tab: { id: tabId }, frameId: 0 }
+  );
+  // Raw googlevideo range responses from the player must not become items.
+  headersResponse({
+    tabId,
+    url: 'https://rr1---sn-test.googlevideo.com/videoplayback?itag=137&range=0-1000',
+    type: 'xmlhttprequest',
+    statusCode: 206,
+    originUrl: pageUrl,
+    responseHeaders: headerList({
+      'Content-Type': 'video/mp4',
+      'Content-Length': '1001',
+      'Content-Range': 'bytes 0-1000/80811999',
+    }),
+  });
+
+  const loaded = await waitForItem(tabId, (i) => i.kind === 'youtube' && i.ytInfo && !i.ytInfo.loading && i.ytInfo.formats.length > 0);
+  assert.equal(loaded.url, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+  assert.equal(loaded.ytInfo.videoId, 'dQw4w9WgXcQ');
+  assert.equal(loaded.ytInfo.author, 'Demo Channel');
+  assert.equal(loaded.title, 'YouTube: Test / Clip?');
+  assert.equal(loaded.duration, 65);
+  assert.equal(loaded.resolution, 1080);
+  assert.deepEqual(
+    loaded.ytInfo.formats.map((f) => ({ id: f.id, kind: f.kind, height: f.height })),
+    [
+      { id: 'mux-137-140', kind: 'mux', height: 1080 },
+      { id: 'direct-18', kind: 'direct', height: 360 },
+    ]
+  );
+  for (const f of loaded.ytInfo.formats) {
+    assert.equal('url' in f, false);
+    assert.equal('videoUrl' in f, false);
+    assert.equal('audioUrl' in f, false);
+    assert.equal(JSON.stringify(f).includes('/yt/'), false, 'playback URLs stay in the background');
+  }
+  assert.equal(JSON.stringify(loaded.ytInfo).includes('googlevideo'), false);
+
+  const media = await call({ type: 'getMedia', tabId });
+  assert.equal(media.items.length, 1, 'only the YouTube item is listed; raw chunks are ignored');
+  assert.equal(media.items[0].kind, 'youtube');
+
+  // Progressive format: handed straight to Firefox's download manager.
+  const beforeDirect = env.downloads.length;
+  const directStart = await call({ type: 'startYoutube', tabId, id: loaded.id, formatId: 'direct-18' });
+  assert.equal(directStart.ok, true);
+  assert.equal(directStart.job.type, 'youtube');
+  assert.equal(directStart.job.state, 'downloading');
+  assert.equal(env.downloads.length, beforeDirect + 1);
+  const directDl = env.downloads[env.downloads.length - 1];
+  assert.equal(directDl.opts.url, baseUrl + '/yt/progressive-18.mp4');
+  assert.equal(directDl.opts.filename, 'YouTube Test Clip - 360p.mp4');
+  assert.equal(directDl.opts.headers, undefined);
+  assert.equal(directDl.opts.saveAs, undefined);
+  emitDownloadChanged(directDl.id, { state: { current: 'complete' } });
+  const directDone = await waitJob(directStart.jobId, (j) => j.state === 'done');
+  assert.equal(directDone.filename, 'YouTube Test Clip - 360p.mp4');
+
+  // Adaptive 1080p: video + audio fetched, muxed into one fragmented MP4.
+  const beforeMux = env.downloads.length;
+  const muxStart = await call({ type: 'startYoutube', tabId, id: loaded.id, formatId: 'mux-137-140' });
+  assert.equal(muxStart.ok, true);
+  assert.equal(muxStart.job.type, 'youtube');
+  assert.ok(['preparing', 'downloading'].includes(muxStart.job.state));
+  const saving = await waitJob(muxStart.jobId, (j) => j.state === 'saving');
+  assert.equal(saving.filename, 'YouTube Test Clip - 1080p.mp4');
+  assert.equal(saving.resolution, 1080);
+  assert.equal(saving.total, videoBytes.length + audioBytes.length);
+  assert.equal(saving.bytes, saving.total);
+  assert.equal(env.downloads.length, beforeMux + 1);
+  const muxDl = env.downloads[env.downloads.length - 1];
+  assert.equal(muxDl.opts.filename, 'YouTube Test Clip - 1080p.mp4');
+  assert.equal(muxDl.opts.headers, undefined);
+  assert.equal(muxDl.opts.saveAs, undefined);
+  const muxedBytes = await blobText(muxDl.id);
+  const expected = Buffer.from(mp4Lib.muxFragmentedMp4(videoBytes, audioBytes));
+  assert.ok(muxedBytes.equals(expected), 'saved blob is the valid muxed fMP4');
+  emitDownloadChanged(muxDl.id, { state: { current: 'complete' } });
+  const muxDone = await waitJob(muxStart.jobId, (j) => j.state === 'done');
+  assert.equal(muxDone.state, 'done');
+
+  assert.ok(ytMock.requests.some((r) => r.videoId === 'dQw4w9WgXcQ' && r.clientName === 'ANDROID_VR'));
+});
+
+test('YouTube fallback client, SPA navigation reset and live refusal', async () => {
+  ytMock.requests = [];
+  ytRoutes = {};
+  ytRoutes['/yt/fallback.mp4'] = { type: 'video/mp4', body: Buffer.from('FALLBACK-MP4') };
+  ytMock.responder = (body) => {
+    const client = body.context.client.clientName;
+    if (body.videoId === 'aaaaaaaaaaa') {
+      if (client === 'ANDROID_VR') {
+        return { playabilityStatus: { status: 'LOGIN_REQUIRED', reason: 'Sign in to confirm you are not a bot' } };
+      }
+      return {
+        playabilityStatus: { status: 'OK' },
+        videoDetails: { videoId: body.videoId, title: 'Fallback Video', author: 'Fallback', lengthSeconds: '12' },
+        streamingData: {
+          formats: [
+            {
+              itag: 18,
+              mimeType: 'video/mp4; codecs="avc1.42001E, mp4a.40.2"',
+              qualityLabel: '360p',
+              height: 360,
+              fps: 30,
+              bitrate: 300000,
+              url: baseUrl + '/yt/fallback.mp4',
+            },
+          ],
+          adaptiveFormats: [],
+        },
+      };
+    }
+    return {
+      playabilityStatus: { status: 'LIVE_STREAM' },
+      videoDetails: { videoId: body.videoId, title: 'Live Now', isLiveContent: true },
+    };
+  };
+
+  const tabId = makeTab();
+  tabUpdated(tabId, { status: 'loading', url: 'https://youtu.be/aaaaaaaaaaa?si=share' });
+  const item = await waitForItem(tabId, (i) => i.kind === 'youtube' && i.ytInfo && !i.ytInfo.loading);
+  assert.equal(item.ytInfo.error, '');
+  assert.equal(item.ytInfo.title, 'Fallback Video');
+  assert.equal(item.url, 'https://www.youtube.com/watch?v=aaaaaaaaaaa');
+  assert.equal(item.ytInfo.formats.length, 1);
+  const tried = ytMock.requests.filter((r) => r.videoId === 'aaaaaaaaaaa').map((r) => r.clientName);
+  assert.deepEqual(tried.slice(0, 2), ['ANDROID_VR', 'IOS']);
+
+  // YouTube SPA navigation to another video replaces the stale item.
+  tabUpdated(tabId, { url: 'https://www.youtube.com/watch?v=bbbbbbbbbbb' });
+  const live = await waitForItem(tabId, (i) => i.kind === 'youtube' && i.ytInfo && i.ytInfo.videoId === 'bbbbbbbbbbb' && !i.ytInfo.loading);
+  assert.equal(live.ytInfo.error, 'live');
+  assert.equal(live.ytInfo.formats.length, 0);
+  const media = await call({ type: 'getMedia', tabId });
+  assert.equal(media.items.filter((i) => i.kind === 'youtube').length, 1, 'old video item is removed on navigation');
+  assert.equal(media.items[0].ytInfo.error, 'live');
+  assert.equal(media.items[0].ytInfo.videoId, 'bbbbbbbbbbb');
+
+  const before = env.downloads.length;
+  const refused = await call({ type: 'startYoutube', tabId, id: live.id, formatId: '' });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.error, 'live');
+  assert.equal(env.downloads.length, before);
+});
+
+test('live YouTube broadcast with an HLS manifest is labelled live and refused', async () => {
+  ytMock.requests = [];
+  ytMock.responder = (body) => ({
+    playabilityStatus: { status: 'OK' },
+    videoDetails: { videoId: body.videoId, title: 'Live Stream', author: 'Channel', isLive: true },
+    streamingData: { hlsManifestUrl: baseUrl + '/yt/live.m3u8' },
+  });
+
+  const tabId = makeTab();
+  tabUpdated(tabId, { status: 'loading', url: 'https://www.youtube.com/live/ccccccccccc' });
+  const item = await waitForItem(
+    tabId,
+    (i) => i.kind === 'youtube' && i.ytInfo && !i.ytInfo.loading
+  );
+  assert.equal(item.ytInfo.error, '');
+  assert.equal(item.ytInfo.live, true);
+  assert.equal(item.ytInfo.title, 'Live Stream');
+  assert.deepEqual(item.ytInfo.formats, []);
+  assert.equal('hlsUrl' in item.ytInfo, false);
+
+  const media = await call({ type: 'getMedia', tabId });
+  const shown = media.items.find((i) => i.kind === 'youtube');
+  assert.equal(shown.ytInfo.live, true);
+  assert.equal('hlsUrl' in shown.ytInfo, false);
+
+  const before = env.downloads.length;
+  const refused = await call({ type: 'startYoutube', tabId, id: item.id, formatId: '' });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.error, 'live');
+  assert.equal(env.downloads.length, before);
+});
+
+test('YouTube 4K WebM (VP9 + Opus) is muxed into a playable .webm', async () => {
+  ytMock.requests = [];
+  ytRoutes = {};
+  const videoBytes = buildWebm({
+    trackNumber: 1,
+    trackUid: 1,
+    trackType: 1,
+    codecId: 'V_VP9',
+    width: 3840,
+    height: 2160,
+    clusters: [
+      { timecode: 0, blocks: [{ trackNumber: 1, relativeTimecode: 0, flags: 0x80, data: Buffer.from('WEBM-VIDEO-0') }] },
+      { timecode: 1000, blocks: [{ trackNumber: 1, relativeTimecode: 0, flags: 0x80, data: Buffer.from('WEBM-VIDEO-1') }] },
+    ],
+  });
+  const audioBytes = buildWebm({
+    trackNumber: 1,
+    trackUid: 1,
+    trackType: 2,
+    codecId: 'A_OPUS',
+    codecPrivate: [0x4f, 0x70, 0x75, 0x73],
+    channels: 2,
+    clusters: [
+      { timecode: 0, blocks: [{ trackNumber: 1, relativeTimecode: 0, flags: 0, data: Buffer.from('WEBM-AUDIO-0') }] },
+      { timecode: 500, blocks: [{ trackNumber: 1, relativeTimecode: 0, flags: 0, data: Buffer.from('WEBM-AUDIO-1') }] },
+    ],
+  });
+  ytRoutes['/yt/video-315.webm'] = { type: 'video/webm', body: videoBytes };
+  ytRoutes['/yt/audio-251.webm'] = { type: 'audio/webm', body: audioBytes };
+  ytMock.responder = (body) => ({
+    playabilityStatus: { status: 'OK' },
+    videoDetails: { videoId: body.videoId, title: '4K Demo', author: 'Demo', lengthSeconds: '10' },
+    streamingData: {
+      formats: [],
+      adaptiveFormats: [
+        {
+          itag: 315,
+          mimeType: 'video/webm; codecs="vp09.00.51.08"',
+          height: 2160,
+          fps: 60,
+          bitrate: 26000000,
+          contentLength: String(videoBytes.length),
+          url: baseUrl + '/yt/video-315.webm',
+        },
+        {
+          itag: 251,
+          mimeType: 'audio/webm; codecs="opus"',
+          bitrate: 160000,
+          contentLength: String(audioBytes.length),
+          url: baseUrl + '/yt/audio-251.webm',
+        },
+      ],
+    },
+  });
+
+  const tabId = makeTab();
+  tabUpdated(tabId, { status: 'loading', url: 'https://www.youtube.com/watch?v=eeeeeeeeeee' });
+  const item = await waitForItem(
+    tabId,
+    (i) => i.kind === 'youtube' && i.ytInfo && !i.ytInfo.loading && i.ytInfo.formats.length > 0
+  );
+  assert.deepEqual(
+    item.ytInfo.formats.map((f) => ({ id: f.id, kind: f.kind, height: f.height, container: f.container })),
+    [{ id: 'webm-315-251', kind: 'mux', height: 2160, container: 'webm' }]
+  );
+  assert.equal(item.resolution, 2160);
+  assert.equal('videoUrl' in item.ytInfo.formats[0], false);
+  assert.equal('audioUrl' in item.ytInfo.formats[0], false);
+
+  const before = env.downloads.length;
+  const start = await call({ type: 'startYoutube', tabId, id: item.id, formatId: 'webm-315-251' });
+  assert.equal(start.ok, true);
+  const saving = await waitJob(start.jobId, (j) => j.state === 'saving');
+  assert.equal(saving.filename, '4K Demo - 2160p.webm');
+  assert.equal(saving.resolution, 2160);
+  assert.equal(saving.bytes, saving.total);
+  assert.equal(saving.total, videoBytes.length + audioBytes.length);
+  assert.equal(env.downloads.length, before + 1);
+  const dl = env.downloads[env.downloads.length - 1];
+  assert.equal(dl.opts.filename, '4K Demo - 2160p.webm');
+  const blob = resolveObjectURL(dl.opts.url);
+  assert.equal(blob.type, 'video/webm');
+  const saved = await blobText(dl.id);
+  const expected = Buffer.from(webmLib.muxWebm(videoBytes, audioBytes));
+  assert.ok(saved.equals(expected), 'saved blob is the valid muxed WebM');
+
+  emitDownloadChanged(dl.id, { state: { current: 'complete' } });
+  const done = await waitJob(start.jobId, (j) => j.state === 'done');
+  assert.equal(done.state, 'done');
+});
+
+test('YouTube detection also works from the popup pageUrl hint on a fresh tab', async () => {
+  ytMock.requests = [];
+  ytRoutes = {};
+  ytRoutes['/yt/short.mp4'] = { type: 'video/mp4', body: Buffer.from('SHORT-MP4') };
+  ytMock.responder = (body) => ({
+    playabilityStatus: { status: 'OK' },
+    videoDetails: { videoId: body.videoId, title: 'Short Clip', author: 'Shorts', lengthSeconds: '9' },
+    streamingData: {
+      formats: [
+        {
+          itag: 18,
+          mimeType: 'video/mp4; codecs="avc1.42001E, mp4a.40.2"',
+          qualityLabel: '360p',
+          height: 360,
+          fps: 30,
+          bitrate: 300000,
+          url: baseUrl + '/yt/short.mp4',
+        },
+      ],
+      adaptiveFormats: [],
+    },
+  });
+  const tabId = makeTab();
+  const first = await call({ type: 'getMedia', tabId, pageUrl: 'https://www.youtube.com/shorts/ccccccccccc' });
+  assert.equal(first.ok, true);
+  const item = await waitForItem(tabId, (i) => i.kind === 'youtube' && i.ytInfo && !i.ytInfo.loading && i.ytInfo.formats.length > 0);
+  assert.equal(item.url, 'https://www.youtube.com/watch?v=ccccccccccc');
+  assert.equal(item.title, 'Short Clip');
+  assert.equal(item.ytInfo.author, 'Shorts');
 });

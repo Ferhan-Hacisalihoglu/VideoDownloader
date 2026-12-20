@@ -23,13 +23,17 @@ const ERROR_KEYS = {
   network: 'jobErrorNetwork',
   timeout: 'jobErrorTimeout',
   unsupported: 'jobErrorUnsupported',
+  unavailable: 'jobErrorUnavailable',
+  notReady: 'jobErrorNotReady',
   start: 'jobErrorStart',
   missing: 'jobErrorMissing',
   internal: 'jobErrorUnknown',
+  unknown: 'jobErrorUnknown',
 };
 
 const els = {};
 let tabId = null;
+let tabUrl = '';
 let pageTitle = '';
 let items = [];
 let jobs = [];
@@ -135,7 +139,7 @@ async function loadMedia() {
   if (items.length === 0) setLoading(true);
   let res;
   try {
-    res = await api.runtime.sendMessage({ type: 'getMedia', tabId });
+    res = await api.runtime.sendMessage({ type: 'getMedia', tabId, pageUrl: tabUrl });
   } catch (e) {
     res = { ok: false, error: 'internal' };
   }
@@ -209,14 +213,26 @@ function addChips(container, chips) {
   }
 }
 
+function youtubeErrorNote(code) {
+  if (code === 'live') return { text: t('liveNotDownloadable'), cls: '' };
+  if (code === 'drm') return { text: t('drmNotDownloadable'), cls: ' bad' };
+  if (code === 'network' || code === 'timeout' || code === 'http') {
+    return { text: t('youtubeLoadError'), cls: '' };
+  }
+  return { text: t('youtubeUnavailableInfo'), cls: '' };
+}
+
 function buildCard(item) {
   const info = item.hlsInfo || null;
   const isHls = item.kind === 'hls';
   const isDash = item.kind === 'dash';
+  const isYoutube = item.kind === 'youtube';
+  const yt = isYoutube && item.ytInfo ? item.ytInfo : null;
+  const ytFormats = yt && Array.isArray(yt.formats) ? yt.formats : [];
   const master = isHls && !!info && info.master === true;
   const variants = master && Array.isArray(info.variants) ? info.variants : [];
   const drm = isHls && !!info && info.drm === true;
-  const live = isHls && !!info && info.live === true;
+  const live = (isHls && !!info && info.live === true) || (isYoutube && !!yt && yt.live === true);
 
   const card = el('article', { class: 'card', attrs: { 'data-id': item.id } });
 
@@ -229,6 +245,9 @@ function buildCard(item) {
   } else if (isDash) {
     badgeText = 'DASH';
     badgeClass = 'dash';
+  } else if (isYoutube) {
+    badgeText = 'YouTube';
+    badgeClass = 'youtube';
   } else if (item.type === 'audio') {
     badgeText = t('badgeAudio');
     badgeClass = 'audio';
@@ -238,12 +257,17 @@ function buildCard(item) {
   }
   const badge = el('span', { class: 'badge ' + badgeClass, text: badgeText });
 
-  const titleText = item.title || pageTitle || hostOf(item.url) || t('untitled');
+  const titleText = (yt && yt.title) || item.title || pageTitle || hostOf(item.url) || t('untitled');
   const subParts = [];
   const host = hostOf(item.url);
-  if (host) subParts.push(host);
-  const tail = shortPath(item.url);
-  if (tail && tail !== host) subParts.push(tail);
+  if (isYoutube) {
+    if (yt && yt.author) subParts.push(yt.author);
+    if (host) subParts.push(host);
+  } else {
+    if (host) subParts.push(host);
+    const tail = shortPath(item.url);
+    if (tail && tail !== host) subParts.push(tail);
+  }
   const titles = el('div', { class: 'card-titles' }, [
     el('p', { class: 'card-title', text: titleText }),
     el('p', { class: 'card-sub', text: subParts.join(' · '), attrs: { title: item.url } }),
@@ -270,6 +294,16 @@ function buildCard(item) {
     }
   } else if (isDash) {
     chips.push({ text: 'MPD' });
+  } else if (isYoutube) {
+    if (live) chips.push({ text: t('liveBadge'), tone: 'warn' });
+    if (ytFormats.length) chips.push({ text: t('qualityCount', [String(ytFormats.length)]), tone: 'good' });
+    const containers = [];
+    for (const f of ytFormats) {
+      const c = String((f && f.container) || 'mp4').toUpperCase();
+      if (!containers.includes(c)) containers.push(c);
+    }
+    containers.sort((a, b) => (a === 'MP4' ? -1 : b === 'MP4' ? 1 : a.localeCompare(b)));
+    if (containers.length) chips.push({ text: containers.join(' / ') });
   } else {
     if (item.size) chips.push({ text: formatBytes(item.size) });
     const ext = (extFromUrl(item.url) || extFromContentType(item.contentType)).replace('.', '').toUpperCase();
@@ -286,15 +320,36 @@ function buildCard(item) {
     card.append(el('p', { class: 'card-note bad', text: t('drmNotDownloadable') }));
   } else if (live) {
     card.append(el('p', { class: 'card-note', text: t('liveNotDownloadable') }));
+  } else if (isYoutube) {
+    if (yt && yt.loading && !ytFormats.length) {
+      card.append(el('p', { class: 'card-note plain', text: t('youtubeLoadingInfo') }));
+    } else if (yt && yt.error) {
+      const note = youtubeErrorNote(yt.error);
+      card.append(el('p', { class: 'card-note' + note.cls, text: note.text }));
+    } else if (!ytFormats.length) {
+      card.append(el('p', { class: 'card-note', text: t('youtubeUnavailableInfo') }));
+    }
   } else if (isHls && !info && item.hlsError) {
     card.append(el('p', { class: 'card-note', text: t('hlsErrorInfo') }));
   } else if (isDash) {
     card.append(el('p', { class: 'card-note plain', text: t('dashInfo') }));
   }
 
-  // Quality selector for HLS master playlists
+  // Quality selector for HLS master playlists and YouTube formats
   let select = null;
-  if (master && variants.length > 1 && !drm && !live) {
+  if (isYoutube && ytFormats.length > 1 && !yt.loading && !yt.error) {
+    select = el('select', { attrs: { 'aria-label': t('qualityLabel') } });
+    ytFormats.forEach((f) => {
+      const parts = [f.label || (f.height ? f.height + 'p' : t('qualityAuto'))];
+      if (f.size) parts.push(formatBytes(f.size));
+      select.append(el('option', { text: parts.join(' · '), attrs: { value: f.id } }));
+    });
+    const row = el('div', { class: 'quality-row' }, [
+      el('label', { text: t('qualityLabel') }),
+      select,
+    ]);
+    card.append(row);
+  } else if (master && variants.length > 1 && !drm && !live) {
     select = el('select', { attrs: { 'aria-label': t('qualityLabel') } });
     variants.forEach((v) => {
       const label = v.label || v.resolution || t('qualityAuto');
@@ -312,7 +367,8 @@ function buildCard(item) {
   const msg = el('p', { class: 'card-msg' });
   msg.hidden = true;
 
-  const canDownload = !isDash && !drm && !live;
+  const ytReady = isYoutube && !!yt && !yt.loading && !yt.error && ytFormats.length > 0;
+  const canDownload = isYoutube ? ytReady : !isDash && !drm && !live;
   if (canDownload) {
     const dlBtn = el('button', { class: 'btn primary', text: t('download'), attrs: { type: 'button' } });
     dlBtn.addEventListener('click', async () => {
@@ -320,11 +376,13 @@ function buildCard(item) {
       dlBtn.disabled = true;
       msg.hidden = true;
       try {
+        const type = isYoutube ? 'startYoutube' : isHls ? 'startHls' : 'downloadDirect';
         const res = await api.runtime.sendMessage({
-          type: isHls ? 'startHls' : 'downloadDirect',
+          type,
           tabId,
           id: item.id,
-          variantUrl: select ? select.value : '',
+          variantUrl: !isYoutube && select ? select.value : '',
+          formatId: isYoutube && select ? select.value : '',
           title: pageTitle,
         });
         if (!res || !res.ok) {
@@ -399,6 +457,10 @@ function statusTextFor(job) {
       if (job.type === 'hls' && job.total > 0) {
         return t('jobDownloadingProgress', [String(job.done), String(job.total)]);
       }
+      if (job.type === 'youtube' && job.total > 0 && job.bytes > 0) {
+        const pct = Math.min(100, Math.round((job.bytes / job.total) * 100));
+        return t('jobDownloadingPercent', [String(pct)]);
+      }
       return t('jobDownloading');
     case 'merging':
       return t('jobMerging');
@@ -469,7 +531,9 @@ function buildJobRow(job) {
     const fill = el('span');
     if (job.type === 'hls' && job.state === 'downloading' && job.total > 0) {
       fill.style.width = Math.max(2, Math.round((job.done / job.total) * 100)) + '%';
-    } else if (job.type === 'hls' && job.state === 'saving') {
+    } else if (job.type === 'youtube' && job.state === 'downloading' && job.total > 0 && job.bytes > 0) {
+      fill.style.width = Math.max(2, Math.min(100, Math.round((job.bytes / job.total) * 100))) + '%';
+    } else if ((job.type === 'hls' || job.type === 'youtube') && job.state === 'saving') {
       fill.style.width = '100%';
     } else {
       bar.classList.add('indeterminate');
@@ -576,6 +640,7 @@ async function init() {
     return;
   }
   tabId = tab.id;
+  tabUrl = tab.url || '';
   pageTitle = tab.title || '';
 
   if (!/^https?:\/\//i.test(tab.url || '')) {

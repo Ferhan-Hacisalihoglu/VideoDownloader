@@ -40,6 +40,9 @@
       "lib/util.js",
       "lib/hls.js",
       "lib/ts.js",
+      "lib/mp4.js",
+      "lib/webm.js",
+      "lib/youtube.js",
       "background.js"
     ]
   },

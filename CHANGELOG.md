@@ -2,6 +2,35 @@
 
 All notable changes to MediaHarbor are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **YouTube video downloads**: YouTube video pages (watch, Shorts, embed, `youtu.be`, mobile/music/live URLs) now produce a dedicated YouTube card with real video formats instead of broken audio/MP3 fragments.
+  - Video details and formats are resolved at runtime from YouTube's public InnerTube player endpoint (ANDROID_VR client with an IOS fallback), directly from the browser; no remote code or project servers are involved.
+  - Progressive 360p MP4 (video + audio in one file) downloads directly through Firefox's downloads API as a valid `.mp4` with sound.
+  - Higher resolutions (480p/720p/1080p) download the adaptive H.264 video stream and AAC audio stream with progress and are muxed locally into one fragmented `.mp4` by the new pure-JS muxer (`lib/mp4.js`, `MHMP4`), which merges the tracks, renumbers track IDs, adds the audio `trex`, and interleaves fragments by decode time.
+  - 1440p/4K/8K and other WebM-only resolutions are supported through adaptive VP9/AV1 video + Opus audio WebM streams, muxed locally into one playable `.webm` by the new pure-JS WebM muxer (`lib/webm.js`, `MHWebM`). VP9 is preferred over AV1 at the same height/fps, and MP4 is kept when both containers exist at the same resolution. WebM formats are labelled with their container and the popup shows container chips.
+  - High-resolution WebM streams are downloaded in bounded Blob batches (`fetchStreamBlob`) and muxed asynchronously with Blob slices (`MHWebM.muxWebmBlobs`) to keep peak JS memory lower (with an in-memory fallback for unusual layouts).
+  - Raw `googlevideo` and player-API responses are filtered out of the media list and popup payload (playback URLs stay in the background).
+  - Live broadcasts, DRM-protected, age/region-restricted or otherwise unavailable videos are shown as errors and refused without saving a file. Live responses that expose only an HLS manifest are labelled live and refused.
+  - YouTube detection also runs on tab updates and SPA navigation (resetting stale video items), and falls back to the popup's page URL hint when the tab state is empty.
+- New pure YouTube helpers (`lib/youtube.js`, `MHYT`): URL/video-ID parsing, chunk-URL detection, InnerTube request builder, player-response parser (formats sorted best first, MP4 and WebM selection, size estimation for progressive streams, live/DRM detection).
+- New pure fragmented MP4 helpers (`lib/mp4.js`, `MHMP4`): box parser and video+audio fMP4 muxer, unit-tested with synthetic fixtures.
+- New pure WebM/Matroska helpers (`lib/webm.js`, `MHWebM`): EBML parser, sync video+audio WebM muxer and async Blob-slice muxer, unit-tested with synthetic fixtures.
+- Popup: YouTube badge/card, quality selector with size labels, container chips, loading/error notes and download progress for muxed YouTube jobs; new localized strings in English and Turkish (`youtubeLoadingInfo`, `youtubeLoadError`, `youtubeUnavailableInfo`, `jobDownloadingPercent`, `jobErrorUnavailable`, `jobErrorNotReady`).
+- Docs: `README.md`, `PRIVACY.md` and `docs/amo-listing.md` now document YouTube support, limitations and the local player-info request; project second brain added (`IKINCI_BEYIN.md`).
+
+### Changed
+
+- Download cancellation now also cancels a direct YouTube download that was handed to Firefox's download manager.
+- Extension description in both locales mentions YouTube videos.
+
+### Tests
+
+- New `tests/mp4.test.cjs` (box parser, track merging, track-ID/mvhd/trex/tfhd/mfhd patching, fragment interleaving, invalid inputs), `tests/youtube.test.cjs` (URL parsing, chunk filtering, request builder, format parsing, MP4/WebM selection, live/DRM/unavailable handling) and `tests/webm.test.cjs` (cluster interleaving, track renumbering, BlockGroup handling, sync/async byte equality, non-zero Blob slices, malformed inputs).
+- YouTube integration tests in `tests/background.test.cjs` (page/network detection, chunk filtering, sanitized popup payload, direct 360p download, muxed 1080p download with blob validation, 4K WebM VP9+Opus download and mux validation, live refusal including live HLS manifests, IOS fallback, SPA navigation, popup pageUrl hint) — 74 tests total.
+
 ## [1.0.1] - 2026-12-17
 
 ### Added
