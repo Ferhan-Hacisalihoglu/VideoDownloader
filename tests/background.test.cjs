@@ -117,6 +117,31 @@ globalThis.fetch = async (input, init = {}) => {
   const url = typeof input === 'string' ? input : input && input.url ? input.url : String(input);
   let options = { ...(init || {}) };
   if (/^https:\/\/www\.youtube\.com\/youtubei\/v1\/player/i.test(url)) {
+    // Firefox adds `Origin: moz-extension://...` to the background POST.
+    // Simulate that and require the blocking listener to rewrite it, because
+    // YouTube otherwise rejects the player request with 403.
+    const reqHeaders = new Headers(options.headers || {});
+    if (!reqHeaders.has('Origin')) reqHeaders.set('Origin', 'moz-extension://test');
+    const before = [];
+    reqHeaders.forEach((value, name) => before.push({ name, value }));
+    const modified = beforeSendHeaders({
+      url,
+      tabId: -1,
+      type: 'xmlhttprequest',
+      originUrl: 'moz-extension://test/_generated_background_page.html',
+      requestHeaders: before,
+    });
+    const finalOrigin = (() => {
+      if (!modified || !Array.isArray(modified.requestHeaders)) return reqHeaders.get('Origin') || '';
+      const h = modified.requestHeaders.find((x) => x && String(x.name).toLowerCase() === 'origin');
+      return h ? String(h.value) : '';
+    })();
+    if (finalOrigin !== 'https://www.youtube.com') {
+      return new Response('<html><body>Sorry...</body></html>', {
+        status: 403,
+        headers: { 'content-type': 'text/html' },
+      });
+    }
     let body = {};
     try {
       body = JSON.parse(options.body || '{}');
@@ -1357,6 +1382,50 @@ test('Referer sessions only touch this extension\u2019s own fetches, never page 
   assert.equal(tsLib.inspectStream(bytes).hasVideo, true);
   emitDownloadChanged(dl.id, { state: { current: 'complete' } });
   await waitJob(started.jobId, (j) => j.state === 'done');
+});
+
+test('YouTube InnerTube requests rewrite the extension Origin to youtube.com', () => {
+  const ytUrl = 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false';
+  const own = beforeSendHeaders({
+    url: ytUrl,
+    tabId: -1,
+    type: 'xmlhttprequest',
+    originUrl: 'moz-extension://test/_generated_background_page.html',
+    requestHeaders: headerList({
+      'Content-Type': 'application/json',
+      Origin: 'moz-extension://5d3bb64a-3023-406f-ba51-07c0b8f67370',
+    }),
+  });
+  assert.ok(own && Array.isArray(own.requestHeaders));
+  const origin = own.requestHeaders.find((h) => h.name.toLowerCase() === 'origin');
+  assert.deepEqual(origin, { name: 'Origin', value: 'https://www.youtube.com' });
+
+  const alreadyYt = beforeSendHeaders({
+    url: ytUrl,
+    tabId: -1,
+    type: 'xmlhttprequest',
+    originUrl: 'moz-extension://test/_generated_background_page.html',
+    requestHeaders: headerList({ Origin: 'https://www.youtube.com' }),
+  });
+  assert.equal(alreadyYt, undefined, 'already-correct Origin is left untouched');
+
+  const page = beforeSendHeaders({
+    url: ytUrl,
+    tabId: 5,
+    type: 'xmlhttprequest',
+    originUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    requestHeaders: headerList({ Origin: 'https://www.youtube.com' }),
+  });
+  assert.equal(page, undefined, 'page requests are never modified');
+
+  const other = beforeSendHeaders({
+    url: 'https://api.example.com/data',
+    tabId: -1,
+    type: 'xmlhttprequest',
+    originUrl: 'moz-extension://test/_generated_background_page.html',
+    requestHeaders: headerList({ Origin: 'moz-extension://test' }),
+  });
+  assert.equal(other, undefined, 'non-YouTube extension requests keep their Origin');
 });
 
 test('fMP4 HLS with a separate audio rendition fails cleanly as unsupported', async () => {

@@ -404,6 +404,17 @@ function findRefererSession(url) {
   return null;
 }
 
+const YOUTUBE_ORIGIN = 'https://www.youtube.com';
+
+function isYouTubeOriginTarget(url) {
+  try {
+    const u = new URL(url);
+    return (u.protocol === 'http:' || u.protocol === 'https:') && MHYT.isYouTubeHostname && MHYT.isYouTubeHostname(u.hostname);
+  } catch (e) {
+    return false;
+  }
+}
+
 function handleBeforeSendHeaders(details) {
   try {
     if (!details || typeof details.url !== 'string' || !/^https?:\/\//i.test(details.url)) return;
@@ -417,10 +428,27 @@ function handleBeforeSendHeaders(details) {
       (EXTENSION_ORIGIN && originHdr && String(originHdr.value) === EXTENSION_ORIGIN) ||
       (details.tabId === -1 && !originUrl && !originHdr);
     if (!fromExtension) return;
+
+    // Firefox sends `Origin: moz-extension://...` on the background POST to
+    // YouTube's InnerTube player API. YouTube rejects that origin with 403, so
+    // rewrite it to the site's own origin (same as a normal youtube.com page).
+    const rewriteOrigin =
+      !!originHdr &&
+      String(originHdr.value) !== YOUTUBE_ORIGIN &&
+      isYouTubeOriginTarget(details.url);
+
     const session = findRefererSession(details.url);
-    if (!session || !session.referer) return;
-    const out = headers.filter((h) => !(h && typeof h.name === 'string' && h.name.toLowerCase() === 'referer'));
-    out.push({ name: 'Referer', value: session.referer });
+    const rewriteReferer = !!(session && session.referer);
+    if (!rewriteOrigin && !rewriteReferer) return;
+
+    let out = headers.map((h) => {
+      if (!rewriteOrigin || !h || typeof h.name !== 'string') return h;
+      return h.name.toLowerCase() === 'origin' ? { ...h, value: YOUTUBE_ORIGIN } : h;
+    });
+    if (rewriteReferer) {
+      out = out.filter((h) => !(h && typeof h.name === 'string' && h.name.toLowerCase() === 'referer'));
+      out.push({ name: 'Referer', value: session.referer });
+    }
     return { requestHeaders: out };
   } catch (e) {
     return;
