@@ -5,7 +5,7 @@
 
 ## Proje özeti
 
-- **Ürün:** MediaHarbor – Firefox (Manifest V3, Firefox 142+) için açık kaynak video/ses indirici eklenti. Güncel sürüm: **1.0.2**.
+- **Ürün:** MediaHarbor – Firefox (Manifest V3, Firefox 142+) için açık kaynak video/ses indirici eklenti. Güncel sürüm: **1.0.3**.
 - **Konum:** `C:\Projects\Other\VideoDownloader`
 - **Teknoloji:** Düz JavaScript (classic script, build adımı yok, çalışma zamanı bağımlılığı yok), WebExtension API'leri, Node.js testleri (`node --test`), `web-ext lint/build`.
 - **Temel ilkeler:** Tamamen yerel işlem, uzaktan kod yok, analitik/izleme yok, DRM atlatma yok, canlı yayın kaydı yok. Arayüz dilleri: İngilizce + Türkçe (`_locales/en`, `_locales/tr`); iki dosyada anahtar seti aynı olmalı (`tests/locales.test.cjs`).

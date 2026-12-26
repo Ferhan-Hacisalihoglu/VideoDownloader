@@ -1,7 +1,7 @@
 # AMO listing kit
 
 Copy-paste content for the [addons.mozilla.org (AMO) developer hub](https://addons.mozilla.org/developers/).
-Everything here matches version 1.0.2 of the extension.
+Everything here matches version 1.0.3 of the extension.
 
 ## At a glance
 
@@ -9,7 +9,7 @@ Everything here matches version 1.0.2 of the extension.
 | --- | --- |
 | Add-on name | `MediaHarbor – Video Downloader` |
 | Add-on ID (already in `manifest.json`) | `mediaharbor@users.noreply.github.com` — permanent, do not change it after the first submission |
-| Version | `1.0.2` |
+| Version | `1.0.3` |
 | License | MIT License |
 | Primary category | **Download Management** |
 | Secondary category | **Photos, Music & Videos** |
@@ -21,7 +21,7 @@ Everything here matches version 1.0.2 of the extension.
 | Source code / license link | `https://github.com/Ferhan-Hacisalihoglu/VideoDownloader` |
 | Data collection | None — `data_collection_permissions.required = ["none"]` is already declared in the manifest |
 | Compatibility | Firefox 142+ on desktop (Windows, macOS, Linux) |
-| Required add-on file | `web-ext-artifacts/mediaharbor-1.0.2.zip` (from `npm run build`) |
+| Required add-on file | `web-ext-artifacts/mediaharbor-1.0.3.zip` (from `npm run build`) |
 
 ## Screenshots (upload in this order)
 

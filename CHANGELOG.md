@@ -2,6 +2,16 @@
 
 All notable changes to MediaHarbor are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.0.3] - 2026-12-26
+
+### Fixed
+
+- YouTube video info and downloads failed in Firefox because the background `POST` to YouTube's InnerTube player API carried `Origin: moz-extension://...` and YouTube rejected it with `403 Forbidden`. The extension's own YouTube requests now rewrite that `Origin` to `https://www.youtube.com` via the existing blocking `webRequest.onBeforeSendHeaders` listener. Page requests and non-YouTube extension requests are left untouched.
+
+### Tests
+
+- Background tests now simulate Firefox's extension `Origin` on InnerTube requests and verify the rewrite; page requests and other origins keep their original headers.
+
 ## [1.0.2] - 2026-12-20
 
 ### Added
