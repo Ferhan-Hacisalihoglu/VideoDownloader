@@ -132,12 +132,16 @@ test('buildPlayerRequest creates an unauthenticated InnerTube player request', (
   assert.equal(req.headers['Content-Type'], 'application/json');
   const body = JSON.parse(req.body);
   assert.equal(body.videoId, 'dQw4w9WgXcQ');
-  assert.equal(body.context.client.clientName, 'ANDROID_VR');
+  assert.equal(body.context.client.clientName, 'IOS_PRODUCER');
   assert.equal(body.contentCheckOk, true);
-  assert.ok(Array.isArray(yt.CLIENTS) && yt.CLIENTS.length >= 2);
-  assert.equal(yt.CLIENTS[1].clientName, 'IOS');
+  assert.ok(Array.isArray(yt.CLIENTS) && yt.CLIENTS.length >= 3);
+  assert.equal(yt.CLIENTS[0].clientName, 'IOS_PRODUCER');
+  assert.equal(yt.CLIENTS[1].clientName, 'ANDROID_VR');
+  assert.equal(yt.CLIENTS[2].clientName, 'IOS');
 
-  const fallback = yt.buildPlayerRequest('dQw4w9WgXcQ', yt.CLIENTS[1]);
+  const vr = yt.buildPlayerRequest('dQw4w9WgXcQ', yt.CLIENTS[1]);
+  assert.equal(JSON.parse(vr.body).context.client.clientName, 'ANDROID_VR');
+  const fallback = yt.buildPlayerRequest('dQw4w9WgXcQ', yt.CLIENTS[2]);
   assert.equal(JSON.parse(fallback.body).context.client.clientName, 'IOS');
 });
 
@@ -235,6 +239,61 @@ test('parseYouTubePlayerResponse adds WebM VP9/Opus formats for 1440p and 4K', (
   const mid = v.formats[1];
   assert.equal(mid.label, '1440p60 · WebM');
   assert.equal(v.formats[2].label, '1080p · MP4');
+});
+
+test('mergeYouTubeWebmFormats keeps reliable MP4 formats and adds higher WebM qualities only', () => {
+  const base = yt.parseYouTubePlayerResponse(samplePlayer(), 'dQw4w9WgXcQ').video;
+  const extraData = samplePlayer();
+  extraData.streamingData.formats = [];
+  extraData.streamingData.adaptiveFormats.push(
+    {
+      itag: 315,
+      mimeType: 'video/webm; codecs="vp09.00.51.08"',
+      height: 2160,
+      fps: 60,
+      bitrate: 26000000,
+      contentLength: '900000000',
+      url: 'https://media.test/itag315',
+    },
+    {
+      itag: 308,
+      mimeType: 'video/webm; codecs="vp09.00.50.08"',
+      height: 1440,
+      fps: 60,
+      bitrate: 13000000,
+      contentLength: '360000000',
+      url: 'https://media.test/itag308',
+    },
+    {
+      itag: 303,
+      mimeType: 'video/webm; codecs="vp09.00.41.08"',
+      height: 1080,
+      fps: 60,
+      bitrate: 7000000,
+      contentLength: '120000000',
+      url: 'https://media.test/itag303',
+    }
+  );
+  const extra = yt.parseYouTubePlayerResponse(extraData, 'dQw4w9WgXcQ').video;
+  const merged = yt.mergeYouTubeWebmFormats(base, extra);
+  assert.notEqual(merged, base);
+  assert.deepEqual(
+    merged.formats.map((f) => ({ id: f.id, height: f.height, container: f.container })),
+    [
+      { id: 'webm-315-251', height: 2160, container: 'webm' },
+      { id: 'webm-308-251', height: 1440, container: 'webm' },
+      { id: 'mux-137-140', height: 1080, container: 'mp4' },
+      { id: 'mux-136-140', height: 720, container: 'mp4' },
+      { id: 'direct-18', height: 360, container: 'mp4' },
+    ],
+    'WebM is only added above the MP4 resolutions already covered'
+  );
+  assert.deepEqual(
+    base.formats.map((f) => f.id),
+    ['mux-137-140', 'mux-136-140', 'direct-18'],
+    'the original primary format list is not mutated'
+  );
+  assert.equal(yt.mergeYouTubeWebmFormats(base, base), base);
 });
 
 test('parseYouTubePlayerResponse uses WebM even at 1080p when no AAC/MP4 pairing exists', () => {

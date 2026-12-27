@@ -1504,6 +1504,11 @@ test('YouTube page: player info, googlevideo chunks ignored, progressive and mux
 
   ytMock.responder = (body) => {
     assert.equal(body.videoId, 'dQw4w9WgXcQ');
+    const client = body.context && body.context.client ? body.context.client.clientName : '';
+    // Simulate YouTube refusing the legacy clients while IOS_PRODUCER stays downloadable.
+    if (client !== 'IOS_PRODUCER') {
+      return { playabilityStatus: { status: 'LOGIN_REQUIRED', reason: 'Sign in to confirm you are not a bot' } };
+    }
     return {
       playabilityStatus: { status: 'OK' },
       videoDetails: {
@@ -1637,7 +1642,8 @@ test('YouTube page: player info, googlevideo chunks ignored, progressive and mux
   const muxDone = await waitJob(muxStart.jobId, (j) => j.state === 'done');
   assert.equal(muxDone.state, 'done');
 
-  assert.ok(ytMock.requests.some((r) => r.videoId === 'dQw4w9WgXcQ' && r.clientName === 'ANDROID_VR'));
+  const tried = ytMock.requests.filter((r) => r.videoId === 'dQw4w9WgXcQ').map((r) => r.clientName);
+  assert.deepEqual(tried, ['IOS_PRODUCER', 'ANDROID_VR'], 'IOS_PRODUCER is primary; legacy IOS is not needed');
 });
 
 test('YouTube fallback client, SPA navigation reset and live refusal', async () => {
@@ -1647,7 +1653,7 @@ test('YouTube fallback client, SPA navigation reset and live refusal', async () 
   ytMock.responder = (body) => {
     const client = body.context.client.clientName;
     if (body.videoId === 'aaaaaaaaaaa') {
-      if (client === 'ANDROID_VR') {
+      if (client !== 'IOS') {
         return { playabilityStatus: { status: 'LOGIN_REQUIRED', reason: 'Sign in to confirm you are not a bot' } };
       }
       return {
@@ -1683,7 +1689,7 @@ test('YouTube fallback client, SPA navigation reset and live refusal', async () 
   assert.equal(item.url, 'https://www.youtube.com/watch?v=aaaaaaaaaaa');
   assert.equal(item.ytInfo.formats.length, 1);
   const tried = ytMock.requests.filter((r) => r.videoId === 'aaaaaaaaaaa').map((r) => r.clientName);
-  assert.deepEqual(tried.slice(0, 2), ['ANDROID_VR', 'IOS']);
+  assert.deepEqual(tried, ['IOS_PRODUCER', 'ANDROID_VR', 'IOS']);
 
   // YouTube SPA navigation to another video replaces the stale item.
   tabUpdated(tabId, { url: 'https://www.youtube.com/watch?v=bbbbbbbbbbb' });
@@ -1763,31 +1769,62 @@ test('YouTube 4K WebM (VP9 + Opus) is muxed into a playable .webm', async () => 
   });
   ytRoutes['/yt/video-315.webm'] = { type: 'video/webm', body: videoBytes };
   ytRoutes['/yt/audio-251.webm'] = { type: 'audio/webm', body: audioBytes };
-  ytMock.responder = (body) => ({
-    playabilityStatus: { status: 'OK' },
-    videoDetails: { videoId: body.videoId, title: '4K Demo', author: 'Demo', lengthSeconds: '10' },
-    streamingData: {
-      formats: [],
-      adaptiveFormats: [
-        {
-          itag: 315,
-          mimeType: 'video/webm; codecs="vp09.00.51.08"',
-          height: 2160,
-          fps: 60,
-          bitrate: 26000000,
-          contentLength: String(videoBytes.length),
-          url: baseUrl + '/yt/video-315.webm',
+  ytMock.responder = (body) => {
+    const client = body.context && body.context.client ? body.context.client.clientName : '';
+    const details = { videoId: body.videoId, title: '4K Demo', author: 'Demo', lengthSeconds: '10' };
+    if (client === 'IOS_PRODUCER') {
+      return {
+        playabilityStatus: { status: 'OK' },
+        videoDetails: details,
+        streamingData: {
+          formats: [],
+          adaptiveFormats: [
+            {
+              itag: 137,
+              mimeType: 'video/mp4; codecs="avc1.640028"',
+              height: 1080,
+              fps: 30,
+              bitrate: 4000000,
+              contentLength: '120000000',
+              url: baseUrl + '/yt/video-137.mp4',
+            },
+            {
+              itag: 140,
+              mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+              bitrate: 128000,
+              contentLength: '3000000',
+              url: baseUrl + '/yt/audio-140.m4a',
+            },
+          ],
         },
-        {
-          itag: 251,
-          mimeType: 'audio/webm; codecs="opus"',
-          bitrate: 160000,
-          contentLength: String(audioBytes.length),
-          url: baseUrl + '/yt/audio-251.webm',
-        },
-      ],
-    },
-  });
+      };
+    }
+    return {
+      playabilityStatus: { status: 'OK' },
+      videoDetails: details,
+      streamingData: {
+        formats: [],
+        adaptiveFormats: [
+          {
+            itag: 315,
+            mimeType: 'video/webm; codecs="vp09.00.51.08"',
+            height: 2160,
+            fps: 60,
+            bitrate: 26000000,
+            contentLength: String(videoBytes.length),
+            url: baseUrl + '/yt/video-315.webm',
+          },
+          {
+            itag: 251,
+            mimeType: 'audio/webm; codecs="opus"',
+            bitrate: 160000,
+            contentLength: String(audioBytes.length),
+            url: baseUrl + '/yt/audio-251.webm',
+          },
+        ],
+      },
+    };
+  };
 
   const tabId = makeTab();
   tabUpdated(tabId, { status: 'loading', url: 'https://www.youtube.com/watch?v=eeeeeeeeeee' });
@@ -1797,8 +1834,16 @@ test('YouTube 4K WebM (VP9 + Opus) is muxed into a playable .webm', async () => 
   );
   assert.deepEqual(
     item.ytInfo.formats.map((f) => ({ id: f.id, kind: f.kind, height: f.height, container: f.container })),
-    [{ id: 'webm-315-251', kind: 'mux', height: 2160, container: 'webm' }]
+    [
+      { id: 'webm-315-251', kind: 'mux', height: 2160, container: 'webm' },
+      { id: 'mux-137-140', kind: 'mux', height: 1080, container: 'mp4' },
+    ],
+    'primary MP4 formats are kept and higher WebM qualities are merged from ANDROID_VR'
   );
+  const webmClients = ytMock.requests
+    .filter((r) => r.videoId === 'eeeeeeeeeee')
+    .map((r) => r.clientName);
+  assert.deepEqual(webmClients, ['IOS_PRODUCER', 'ANDROID_VR']);
   assert.equal(item.resolution, 2160);
   assert.equal('videoUrl' in item.ytInfo.formats[0], false);
   assert.equal('audioUrl' in item.ytInfo.formats[0], false);

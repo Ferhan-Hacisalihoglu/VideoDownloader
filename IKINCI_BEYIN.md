@@ -1,11 +1,11 @@
 # MediaHarbor – İkinci Beyin
 
 > Bu dosya projenin kalıcı hafızasıdır. Büyük değişikliklerden sonra güncel tutulur.
-> Son güncelleme: 2026-12-21
+> Son güncelleme: 2026-12-27
 
 ## Proje özeti
 
-- **Ürün:** MediaHarbor – Firefox (Manifest V3, Firefox 142+) için açık kaynak video/ses indirici eklenti. Güncel sürüm: **1.0.3**.
+- **Ürün:** MediaHarbor – Firefox (Manifest V3, Firefox 142+) için açık kaynak video/ses indirici eklenti. Güncel sürüm: **1.0.4**.
 - **Konum:** `C:\Projects\Other\VideoDownloader`
 - **Teknoloji:** Düz JavaScript (classic script, build adımı yok, çalışma zamanı bağımlılığı yok), WebExtension API'leri, Node.js testleri (`node --test`), `web-ext lint/build`.
 - **Temel ilkeler:** Tamamen yerel işlem, uzaktan kod yok, analitik/izleme yok, DRM atlatma yok, canlı yayın kaydı yok. Arayüz dilleri: İngilizce + Türkçe (`_locales/en`, `_locales/tr`); iki dosyada anahtar seti aynı olmalı (`tests/locales.test.cjs`).
@@ -14,7 +14,7 @@
 
 | Dosya | Görev |
 | --- | --- |
-| `background.js` | Event page. `webRequest.onHeadersReceived` ile medya algılama, sayfa/iframe `Referer` ekleme (`onBeforeSendHeaders`, yalnızca eklentinin kendi istekleri), HLS zenginleştirme, indirme işleri (direct / HLS / YouTube), popup mesaj API'si, sekme güncellemeleri. |
+| `background.js` | Event page. `webRequest.onHeadersReceived` ile medya algılama, sayfa/iframe `Referer` ekleme ve YouTube isteklerinde `Origin` düzeltmesi (`onBeforeSendHeaders`, yalnızca eklentinin kendi istekleri), HLS zenginleştirme, indirme işleri (direct / HLS / YouTube), popup mesaj API'si, sekme güncellemeleri. |
 | `content.js` | Her çerçevede `<video>/<audio>` taraması, EME korumalı oyuncuları atlar, açık shadow DOM'a girer, `pageMedia`/`pageUnload` mesajları gönderir. |
 | `popup/popup.js` | Medya kartları, kalite seçici, indirme yöneticisi, i18n (`ERROR_KEYS`), ilerleme çubukları. |
 | `lib/util.js` | URL sınıflandırma, playlist sniffing, dosya adı üretme, biçimlendirme. |
@@ -47,7 +47,7 @@ YouTube web oynatıcısı SABR/UMP ve `googlevideo` aralık (`Range`) parçalar�
    - `tabs.onUpdated` (`loading` ve SPA `url` değişimi; video değişince eski YouTube öğeleri silinir),
    - `handleGetMedia` (`pageUrl` ipucu — sekme durumu boşsa popup'tan gelen URL).
    - `MHYT.isYouTubeChunkUrl` (`*.googlevideo.com`, `/videoplayback`, `/api/manifest`, `/youtubei/v1/`) `onHeadersReceived`, `pageMedia` ve `getMedia` listesinde erken filtrelenir; ham parçalar asla listelenmez/kaydedilmez.
-2. **Oynatıcı bilgisi:** `fetchYouTubePlayerJson` doğrudan tarayıcıdan `POST https://www.youtube.com/youtubei/v1/player?prettyPrint=false` isteği atar (API anahtarı yok, `credentials: 'omit'`, 15 sn zaman aşımı). `MHYT.CLIENTS`: `ANDROID_VR` (birincil) → `IOS` (yedek). Aynı video için uçuşta olan istekler `ytInflight` ile tekilleştirilir; hatalı öğeler 5 saniye sonra yeniden denenebilir. Başarısız isteklerde öğe `ytInfo.error` taşır; popup yerelleştirilmiş mesaj gösterir.
+2. **Oynatıcı bilgisi:** `fetchYouTubePlayerJson` doğrudan tarayıcıdan `POST https://www.youtube.com/youtubei/v1/player?prettyPrint=false` isteği atar (API anahtarı yok, `credentials: 'omit'`, 15 sn zaman aşımı). `MHYT.CLIENTS`: `IOS_PRODUCER` (birincil, güvenilir H.264/AAC MP4 URL'leri) → `ANDROID_VR` (yalnızca isteğe bağlı yüksek çözünürlüklü WebM zenginleştirmesi) → `IOS` (son yedek). Birincil yanıt başarılıysa yalnızca `ANDROID_VR` denenir; `mergeYouTubeWebmFormats` MP4 biçimlerini koruyup kapsanmayan yüksek WebM çözünürlüklerini ekler. Aynı video için uçuşta olan istekler `ytInflight` ile tekilleştirilir; hatalı öğeler 5 saniye sonra yeniden denenebilir. Başarısız isteklerde öğe `ytInfo.error` taşır; popup yerelleştirilmiş mesaj gösterir.
 3. **Biçim listesi (`parseYouTubePlayerResponse`):**
    - `direct-<itag>`: `video/mp4` + `mp4a` ses içeren progressive biçim (tipik olarak itag 18, 360p). `contentLength` yoksa `bitrate * approxDurationMs / 8000` ile yaklaşık boyut hesaplanır.
    - `mux-<videoItag>-<audioItag>`: uyarlanabilir `video/mp4` + `avc1` video (çözünürlük başına en yüksek bit hızı) ile `audio/mp4` ses (AAC-LC `mp4a.40.2` tercih edilir, en yüksek bit hızı) eşleştirilir. Aynı çözünürlükte progressive varsa o tercih edilir.
@@ -71,6 +71,7 @@ YouTube web oynatıcısı SABR/UMP ve `googlevideo` aralık (`Range`) parçalar�
 
 ### Doğrulanan gerçek YouTube davranışı (Aralık 2026)
 
+- **27 Aralık 2026 – 1080p MP4 403 hatası:** Bildirilen iki videoda (`MEz3HaqPcV0`, `G1T2ihl8TBc`) eski `ANDROID_VR` istemcisi `LOGIN_REQUIRED` döndürdü; eski `IOS` istemcisi biçim döndürse de `googlevideo` URL'leri tam `GET` ve birçok `Range` isteğine `403 Forbidden` verdi (küçük aralıklar 206 dönüyordu, bu yüzden popup biçimleri gösteriyor ama 1080p mux indirmesi `http` hatasıyla bitiyordu). `IOS_PRODUCER` (`clientVersion: 0.147.945`, yalnızca H.264/AAC MP4) düz InnerTube isteğiyle aynı videolarda tam `GET` için `200 OK` döndü; Firefox eklenti arka planındaki gerçek `fetch` ile de doğrulandı. Bu yüzden birincil istemci `IOS_PRODUCER` yapıldı; `ANDROID_VR` yalnızca başarılıysa WebM ekler, `IOS` son yedektir.
 - `ANDROID_VR` istemcisi `dQw4w9WgXcQ` için biçimler: 1080p (137+140), 720p (136+140), 480p (135+140), 360p direct-18, 240p (133+140), 144p (160+140). Uyarlanabilir URL'lere tam `GET` 200 döndürdü; `content-length` `contentLength` ile eşleşti, `range=` parametresi yoktu. Progressive biçimde `contentLength` yok; `approxDurationMs` ve `bitrate` var.
 - 4K örnek `bXStb-v0cyk` (`IOS` istemcisi): itag 308 VP9 video (2.933.122 bayt) + itag 249 Opus ses (53.702 bayt), imza şifrelemesi yok, doğrudan URL. Muxed `.webm` 2.986.569 bayt; eşzamanlı ve eşzamansız muxer çıktıları bayt bayt aynı. Edge headless video/sesi çözebildi (bu ortamda `ffmpeg`/`ffprobe` yok).
 - Canlı yayın araştırması: `ANDROID_VR`, `IOS`, `WEB`, `MWEB`, `TVHTML5`, `ANDROID`, `TVHTML5_SIMPLY_EMBEDDED_PLAYER`, `WEB_EMBEDDED_PLAYER` canlı yayınlarda HLS manifest döndürmedi (`UNPLAYABLE`/`LOGIN_REQUIRED`). `IOS_PRODUCER` istemcisi HLS manifesti döndürdü ve segmentler erişilebilirdi; ancak HLS akışı ayrı H.264 MPEG-TS video (itag 270/137) + ID3/ADTS ham AAC ses (itag 233/234) parçalarından oluşuyor. Kayıt için yeni bir H.264/AAC (ADTS→TS/MP4) muxer'ı, canlı playlist takibi ve durdur-kaydet akışı gerekir; bu sürümde canlı yayın kaydı yoktur ve reddedilir.
@@ -86,14 +87,14 @@ YouTube web oynatıcısı SABR/UMP ve `googlevideo` aralık (`Range`) parçalar�
 ## Test durumu
 
 - Komutlar: `npm test` (node --test), `npm run lint` (`web-ext lint`).
-- Son doğrulama: **74 test geçti**, lint **0 hata / 0 uyarı**.
+- Son doğrulama: **76 test geçti**, lint **0 hata / 0 uyarı**.
 - Test dosyaları:
   - `tests/mp4-fixtures.cjs`: sentetik fMP4 init/fragment üretici.
   - `tests/mp4.test.cjs`: 32/64-bit kutu başlıkları, birleştirme, kimlik yamaları, parça sıralaması, hatalı girdiler.
   - `tests/webm-fixtures.cjs`: sentetik WebM (EBML/Tracks/Cluster/SimpleBlock/BlockGroup) üretici.
   - `tests/webm.test.cjs`: küme harmanlama, parça numarası yamalama, `BlockGroup`, eşzamanlı/eşzamansız bayt eşitliği, sıfır dışı Blob dilimleri, hatalı girdiler.
-  - `tests/youtube.test.cjs`: URL ayrıştırma, parça filtresi, InnerTube isteği, biçim listesi/sıralama, MP4/WebM seçimi, canlı HLS manifesti, canlı/DRM/erişilemez ve bitmiş canlı yayın durumları.
-  - `tests/background.test.cjs`: YouTube algılama (pageMedia + tabUpdated + popup pageUrl), chunk filtresi, sanitize edilmiş yük, direct 360p indirme, 1080p MP4 mux + blob byte doğrulaması, 4K WebM mux + blob byte doğrulaması, IOS yedeği, SPA geçişi, canlı reddi (HLS manifestli dâhil).
+  - `tests/youtube.test.cjs`: URL ayrıştırma, parça filtresi, InnerTube isteği, biçim listesi/sıralama, `IOS_PRODUCER` birincil istemcisi, WebM zenginleştirme birleştirme, MP4/WebM seçimi, canlı HLS manifesti, canlı/DRM/erişilemez ve bitmiş canlı yayın durumları.
+  - `tests/background.test.cjs`: YouTube algılama (pageMedia + tabUpdated + popup pageUrl), chunk filtresi, sanitize edilmiş yük, direct 360p indirme, 1080p MP4 mux + blob byte doğrulaması, 4K WebM mux + blob byte doğrulaması, `IOS_PRODUCER` önceliği, üç istemcili yedek zinciri, SPA geçişi, canlı reddi (HLS manifestli dâhil).
 - `tests/locales.test.cjs`: iki dilde anahtar eşitliği ve popup'ta kullanılan tüm anahtarların varlığı.
 
 ## Önemli teknik notlar / tuzaklar

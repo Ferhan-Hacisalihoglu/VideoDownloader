@@ -770,21 +770,42 @@ async function fetchYouTubePlayerJson(videoId, client) {
 
 async function fetchYouTubeInfo(videoId) {
   const clients = Array.isArray(MHYT.CLIENTS) && MHYT.CLIENTS.length ? MHYT.CLIENTS : [undefined];
+  let video = null;
   let lastError = 'unavailable';
-  for (const client of clients) {
+  for (let i = 0; i < clients.length; i++) {
+    // Once the primary client succeeded, only the next client is consulted to
+    // enrich the list with optional WebM qualities.
+    if (video && i > 1) break;
+    const client = clients[i];
     let data;
     try {
       data = await fetchYouTubePlayerJson(videoId, client);
     } catch (e) {
-      lastError = codeOfError(e);
+      if (!video) lastError = codeOfError(e);
       continue;
     }
     const parsed = MHYT.parseYouTubePlayerResponse(data, videoId);
-    if (parsed && parsed.ok) return parsed.video;
-    lastError = (parsed && parsed.error) || 'unavailable';
+    if (parsed && parsed.ok) {
+      if (video) {
+        video =
+          typeof MHYT.mergeYouTubeWebmFormats === 'function'
+            ? MHYT.mergeYouTubeWebmFormats(video, parsed.video)
+            : video;
+        break;
+      }
+      video = parsed.video;
+      const hasWebm = Array.isArray(video.formats) && video.formats.some((f) => f && f.container === 'webm');
+      // Only an IOS_PRODUCER-style primary response needs the extra WebM pass.
+      if (i === 0 && !video.live && !hasWebm && clients.length > 1) continue;
+      break;
+    }
+    const err = (parsed && parsed.error) || 'unavailable';
+    if (video) continue;
+    lastError = err;
     // Live and DRM refusals will not change with another client.
     if (lastError === 'live' || lastError === 'drm') break;
   }
+  if (video) return video;
   throw new JobError(lastError);
 }
 

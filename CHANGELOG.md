@@ -2,6 +2,16 @@
 
 All notable changes to MediaHarbor are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.0.4] - 2026-12-27
+
+### Fixed
+
+- YouTube 1080p (and other adaptive MP4) muxed downloads failed with `The server refused the request (HTTP error).` because the legacy `ANDROID_VR`/`IOS` InnerTube clients returned `googlevideo` URLs that answered `403 Forbidden` to full and larger range requests. The primary player client is now `IOS_PRODUCER`, which returns direct H.264/AAC MP4 URLs that remain downloadable (verified with the reported videos in Firefox), while `ANDROID_VR` is still queried only to enrich the list with optional WebM qualities when it succeeds and `IOS` remains a last-resort fallback. New `mergeYouTubeWebmFormats` keeps the reliable MP4 formats and adds only higher-resolution WebM formats not already covered.
+
+### Tests
+
+- Updated YouTube helper and background integration tests for the new client order, the reported scenario where legacy clients require sign-in while `IOS_PRODUCER` succeeds, WebM enrichment merging, and the three-client fallback chain.
+
 ## [1.0.3] - 2026-12-26
 
 ### Fixed
