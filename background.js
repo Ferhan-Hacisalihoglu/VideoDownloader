@@ -1242,8 +1242,44 @@ function publicJob(j) {
   };
 }
 
+let keepAliveTimer = null;
+
+// Firefox MV3 background pages are event pages: they can be suspended after
+// ~30s without extension API activity. A large merge/save could exceed that
+// and drop the blob URL mid-download, truncating the saved file.
+function updateKeepAlive() {
+  let active = false;
+  for (const job of jobs.values()) {
+    if (
+      (job.state === 'preparing' ||
+        job.state === 'downloading' ||
+        job.state === 'merging' ||
+        job.state === 'saving') &&
+      !job.finishedAt
+    ) {
+      active = true;
+      break;
+    }
+  }
+  if (active && !keepAliveTimer) {
+    keepAliveTimer = setInterval(() => {
+      try {
+        const p = api.runtime.getPlatformInfo();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch (e) {
+        /* ignore */
+      }
+    }, 15000);
+    if (typeof keepAliveTimer.unref === 'function') keepAliveTimer.unref();
+  } else if (!active && keepAliveTimer) {
+    clearInterval(keepAliveTimer);
+    keepAliveTimer = null;
+  }
+}
+
 function broadcastJob(job) {
   broadcast({ type: 'jobUpdate', job: publicJob(job) });
+  updateKeepAlive();
 }
 
 function finishJob(job, newState) {
@@ -1514,8 +1550,15 @@ async function fetchStreamBytes(url, opts = {}) {
         res.headers && typeof res.headers.get === 'function'
           ? parseInt(res.headers.get('content-length') || '0', 10) || 0
           : 0;
-      const capacity = headerLen > 0 ? headerLen : expectedSize > 0 ? expectedSize : 0;
-      let out = capacity > 0 && capacity <= 512 * 1024 * 1024 ? new Uint8Array(capacity) : null;
+      const expected = headerLen > 0 ? headerLen : expectedSize > 0 ? expectedSize : 0;
+      let out = null;
+      if (expected > 0 && expected <= 1024 * 1024 * 1024) {
+        try {
+          out = new Uint8Array(expected);
+        } catch (e) {
+          out = null;
+        }
+      }
       const chunks = out ? null : [];
       let loaded = 0;
       if (onProgress) onProgress(0);
@@ -1529,7 +1572,7 @@ async function fetchStreamBytes(url, opts = {}) {
           }
           out.set(value, loaded);
         } else {
-          chunks.push(value.slice());
+          chunks.push(value);
         }
         loaded += value.byteLength;
         if (onProgress) onProgress(loaded);
@@ -1561,6 +1604,11 @@ async function fetchStreamBytes(url, opts = {}) {
         append(buf);
       }
       if (!loaded) throw new JobError('empty');
+      // A connection that closes early must never be treated as a complete
+      // stream: a truncated video or audio track produces a broken file.
+      if (headerLen > 0 ? loaded !== headerLen : expectedSize > 0 && loaded !== expectedSize) {
+        throw new JobError('network');
+      }
       if (!out) {
         out = new Uint8Array(loaded);
         let off = 0;
@@ -1589,7 +1637,7 @@ async function fetchStreamBlob(url, opts = {}) {
   // larger. Instead of keeping one huge contiguous Uint8Array in JS memory,
   // small network chunks are compacted into browser-managed Blobs (which
   // Firefox can spill to disk) in batches.
-  const { signal, onProgress } = opts;
+  const { signal, expectedSize = 0, onProgress } = opts;
   const retries = 2;
   const BATCH_BYTES = 8 * 1024 * 1024;
   let lastErr = null;
@@ -1607,6 +1655,10 @@ async function fetchStreamBlob(url, opts = {}) {
         const retryable = res.status >= 500 || res.status === 429 || res.status === 408;
         throw new JobError(retryable ? 'network' : 'http');
       }
+      const headerLen =
+        res.headers && typeof res.headers.get === 'function'
+          ? parseInt(res.headers.get('content-length') || '0', 10) || 0
+          : 0;
       const blobs = [];
       let batch = [];
       let batchBytes = 0;
@@ -1653,6 +1705,9 @@ async function fetchStreamBlob(url, opts = {}) {
         append(buf);
       }
       if (!loaded) throw new JobError('empty');
+      if (headerLen > 0 ? loaded !== headerLen : expectedSize > 0 && loaded !== expectedSize) {
+        throw new JobError('network');
+      }
       flush();
       return { blob: new Blob(blobs, { type: 'video/webm' }), size: loaded };
     } catch (e) {
@@ -1694,10 +1749,12 @@ async function runYouTubeMuxJob(job, fmt, filename) {
       const [videoRes, audioRes] = await Promise.all([
         fetchStreamBlob(fmt.videoUrl, {
           signal,
+          expectedSize: Number(fmt.videoSize) || 0,
           onProgress: reporter('video'),
         }),
         fetchStreamBlob(fmt.audioUrl, {
           signal,
+          expectedSize: Number(fmt.audioSize) || 0,
           onProgress: reporter('audio'),
         }),
       ]);

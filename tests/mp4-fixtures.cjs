@@ -22,25 +22,34 @@ function ftyp() {
   return box('ftyp', Buffer.from('isom\0\0\0\0isom', 'latin1'));
 }
 
-function mvhd(nextTrackId) {
+function mvhd(nextTrackId, timescale = 12800, duration = 0) {
   const payload = Buffer.alloc(96);
-  payload.writeUInt32BE(12800, 8); // timescale at box offset 20
-  payload.writeUInt32BE(0, 12); // duration
+  payload.writeUInt32BE(timescale, 8); // timescale at box offset 20
+  payload.writeUInt32BE(duration, 12); // duration at box offset 24
   payload.writeUInt32BE(nextTrackId, 92); // next_track_ID at box offset 104
   return fullBox('mvhd', 0, 0, payload);
 }
 
-function tkhd(trackId) {
+function tkhd(trackId, duration = 0) {
   const payload = Buffer.alloc(80);
   payload.writeUInt32BE(trackId, 8); // track_ID at box offset 20
+  payload.writeUInt32BE(duration, 16); // duration at box offset 28
   return fullBox('tkhd', 0, 0, payload);
 }
 
-function mdhd(timescale) {
+function mdhd(timescale, duration = 0) {
   const payload = Buffer.alloc(20);
   payload.writeUInt32BE(timescale, 8); // timescale at box offset 20
-  payload.writeUInt32BE(0, 12);
+  payload.writeUInt32BE(duration, 12); // duration at box offset 24
   return fullBox('mdhd', 0, 0, payload);
+}
+
+function elst(entries) {
+  const parts = [u32(entries.length)];
+  for (const [segmentDuration, mediaTime] of entries) {
+    parts.push(u32(segmentDuration), u32(mediaTime), Buffer.alloc(4));
+  }
+  return fullBox('elst', 0, 0, ...parts);
 }
 
 function hdlr(handler) {
@@ -54,9 +63,20 @@ function trex(trackId) {
   return fullBox('trex', 0, 0, payload);
 }
 
-function makeInit({ trackId = 1, handler = 'vide', timescale = 90000 } = {}) {
-  const trak = box('trak', tkhd(trackId), box('mdia', mdhd(timescale), hdlr(handler)));
-  const moov = box('moov', mvhd(trackId + 1), box('mvex', trex(trackId)), trak);
+function makeInit({
+  trackId = 1,
+  handler = 'vide',
+  timescale = 90000,
+  movieTimescale = 12800,
+  movieDuration = 0,
+  trackDuration = 0,
+  elstEntries = null,
+} = {}) {
+  const trakParts = [tkhd(trackId, trackDuration)];
+  if (elstEntries) trakParts.push(box('edts', elst(elstEntries)));
+  trakParts.push(box('mdia', mdhd(timescale, trackDuration), hdlr(handler)));
+  const trak = box('trak', ...trakParts);
+  const moov = box('moov', mvhd(trackId + 1, movieTimescale, movieDuration), box('mvex', trex(trackId)), trak);
   return Buffer.concat([ftyp(), moov]);
 }
 
@@ -76,8 +96,8 @@ function makeFragment({ trackId = 1, seq = 1, decodeTime = 0, payload = Buffer.a
  * Build a complete fMP4 file from an init segment and fragment descriptors.
  * fragments: [{ seq, decodeTime, payload }]
  */
-function buildFmp4({ trackId = 1, handler = 'vide', timescale = 90000, fragments = [] } = {}) {
-  const parts = [makeInit({ trackId, handler, timescale })];
+function buildFmp4({ trackId = 1, handler = 'vide', timescale = 90000, fragments = [], ...initOptions } = {}) {
+  const parts = [makeInit({ trackId, handler, timescale, ...initOptions })];
   fragments.forEach((f, idx) => {
     const payload = Buffer.isBuffer(f.payload) ? f.payload : Buffer.from(String(f.payload || ''));
     parts.push(

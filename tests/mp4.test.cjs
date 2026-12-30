@@ -151,6 +151,159 @@ test('muxFragmentedMp4 keeps distinct track IDs and handles larger decode times'
   );
 });
 
+test('muxFragmentedMp4 rescales audio duration and edit lists to the movie timescale', () => {
+  const movieTimescale = 12800;
+  const audioInputTimescale = 44100;
+  const videoDuration = 4473856;
+  const audioDurationTicks = 15416320;
+  const expectedAudioDuration = Math.round((audioDurationTicks * movieTimescale) / audioInputTimescale);
+
+  const video = buildFmp4({
+    trackId: 1,
+    handler: 'vide',
+    timescale: movieTimescale,
+    movieTimescale,
+    movieDuration: videoDuration,
+    trackDuration: videoDuration,
+    elstEntries: [[videoDuration, 512]],
+    fragments: [
+      { seq: 1, decodeTime: 0, payload: 'V-0' },
+      { seq: 2, decodeTime: 128000, payload: 'V-1' },
+    ],
+  });
+  const audio = buildFmp4({
+    trackId: 1,
+    handler: 'soun',
+    timescale: audioInputTimescale,
+    movieTimescale: audioInputTimescale,
+    movieDuration: audioDurationTicks,
+    trackDuration: audioDurationTicks,
+    elstEntries: [[audioDurationTicks, 1024]],
+    fragments: [
+      { seq: 1, decodeTime: 0, payload: 'A-0' },
+      { seq: 2, decodeTime: 441000, payload: 'A-1' },
+    ],
+  });
+
+  const out = Buffer.from(mp4.muxFragmentedMp4(video, audio));
+  const top = boxesIn(out, 0, out.length);
+  const moov = top.find((b) => b.type === 'moov');
+  const kids = boxesIn(out, moov.dataStart, moov.end);
+  const mvhd = kids.find((b) => b.type === 'mvhd');
+  assert.equal(readU32(out, mvhd.start + 20), movieTimescale, 'movie timescale is kept');
+  assert.equal(
+    readU32(out, mvhd.start + 24),
+    Math.max(videoDuration, expectedAudioDuration),
+    'mvhd.duration covers the longest track in movie timescale ticks'
+  );
+
+  const traks = kids.filter((b) => b.type === 'trak');
+  assert.equal(traks.length, 2);
+  const audioTrak = traks[1];
+  const audioKids = boxesIn(out, audioTrak.dataStart, audioTrak.end);
+  const audioTkhd = audioKids.find((b) => b.type === 'tkhd');
+  assert.equal(readU32(out, audioTkhd.start + 20), 2, 'audio track ID renumbered');
+  assert.equal(
+    readU32(out, audioTkhd.start + 28),
+    expectedAudioDuration,
+    'audio tkhd.duration is in movie timescale ticks'
+  );
+  const audioEdts = audioKids.find((b) => b.type === 'edts');
+  const audioElst = boxesIn(out, audioEdts.dataStart, audioEdts.end).find((b) => b.type === 'elst');
+  assert.equal(readU32(out, audioElst.start + 16), expectedAudioDuration, 'audio edit duration is rescaled');
+  assert.equal(readU32(out, audioElst.start + 20), 1024, 'elst media_time stays in media timescale');
+
+  const videoKids = boxesIn(out, traks[0].dataStart, traks[0].end);
+  const videoTkhd = videoKids.find((b) => b.type === 'tkhd');
+  assert.equal(readU32(out, videoTkhd.start + 28), videoDuration);
+  const videoEdts = videoKids.find((b) => b.type === 'edts');
+  const videoElst = boxesIn(out, videoEdts.dataStart, videoEdts.end).find((b) => b.type === 'elst');
+  assert.equal(readU32(out, videoElst.start + 16), videoDuration);
+  assert.equal(readU32(out, videoElst.start + 20), 512);
+});
+
+test('muxFragmentedMp4 handles version 1 mvhd/tkhd/elst boxes', () => {
+  function buildV1({ handler, trackId, timescale, movieTimescale, tkhdDuration, mdhdDuration, elstEntries, payload }) {
+    const mvhdPayload = Buffer.alloc(108);
+    mvhdPayload.writeUInt32BE(movieTimescale, 16);
+    mvhdPayload.writeBigUInt64BE(BigInt(tkhdDuration), 20);
+    mvhdPayload.writeUInt32BE(trackId + 1, 104);
+    const mvhd = fullBox('mvhd', 1, 0, mvhdPayload);
+
+    const tkhdPayload = Buffer.alloc(92);
+    tkhdPayload.writeUInt32BE(trackId, 16);
+    tkhdPayload.writeBigUInt64BE(BigInt(tkhdDuration), 24);
+    const tkhd = fullBox('tkhd', 1, 0, tkhdPayload);
+
+    const mdhdPayload = Buffer.alloc(32);
+    mdhdPayload.writeUInt32BE(timescale, 16);
+    mdhdPayload.writeBigUInt64BE(BigInt(mdhdDuration), 20);
+    const mdhd = fullBox('mdhd', 1, 0, mdhdPayload);
+
+    const elstParts = [u32(elstEntries.length)];
+    for (const [segDur, mediaTime] of elstEntries) {
+      const entry = Buffer.alloc(20);
+      entry.writeBigUInt64BE(BigInt(segDur), 0);
+      entry.writeBigInt64BE(BigInt(mediaTime), 8);
+      elstParts.push(entry);
+    }
+    const elst = fullBox('elst', 1, 0, ...elstParts);
+    const hdlr = fullBox('hdlr', 0, 0, Buffer.alloc(4), Buffer.from(handler, 'latin1'), Buffer.alloc(12), Buffer.from([0]));
+    const trak = box('trak', tkhd, box('edts', elst), box('mdia', mdhd, hdlr));
+    const trex = fullBox('trex', 0, 0, u32(trackId), u32(1), Buffer.alloc(12));
+    const moov = box('moov', mvhd, box('mvex', trex), trak);
+
+    const tfhd = fullBox('tfhd', 0, 0x020000, u32(trackId));
+    const tfdt = fullBox('tfdt', 1, 0, Buffer.from([0, 0, 0, 0, 0, 0, 0, 0]));
+    const trun = fullBox('trun', 0, 0, u32(payload.length));
+    const fragment = Buffer.concat([
+      box('moof', fullBox('mfhd', 0, 0, u32(1)), box('traf', tfhd, tfdt, trun)),
+      box('mdat', payload),
+    ]);
+    return Buffer.concat([box('ftyp', Buffer.from('isom\0\0\0\0isom', 'latin1')), moov, fragment]);
+  }
+
+  const video = buildV1({
+    handler: 'vide',
+    trackId: 1,
+    timescale: 12800,
+    movieTimescale: 12800,
+    tkhdDuration: 200000,
+    mdhdDuration: 200000,
+    elstEntries: [[200000, 512]],
+    payload: 'V1',
+  });
+  const audio = buildV1({
+    handler: 'soun',
+    trackId: 1,
+    timescale: 44100,
+    movieTimescale: 44100,
+    tkhdDuration: 441000,
+    mdhdDuration: 441000,
+    elstEntries: [[441000, 1024]],
+    payload: 'A1',
+  });
+  const out = Buffer.from(mp4.muxFragmentedMp4(video, audio));
+  const top = boxesIn(out, 0, out.length);
+  const moov = top.find((b) => b.type === 'moov');
+  const kids = boxesIn(out, moov.dataStart, moov.end);
+  const mvhd = kids.find((b) => b.type === 'mvhd');
+  const expectedAudioDuration = Math.round((441000 * 12800) / 44100);
+  assert.equal(out[mvhd.start + 8], 1, 'mvhd version 1 preserved');
+  assert.equal(out.readBigUInt64BE(mvhd.start + 32), 200000n, 'mvhd.duration is the longest track');
+  assert.equal(readU32(out, mvhd.start + 116), 3);
+
+  const traks = kids.filter((b) => b.type === 'trak');
+  const audioKids = boxesIn(out, traks[1].dataStart, traks[1].end);
+  const audioTkhd = audioKids.find((b) => b.type === 'tkhd');
+  assert.equal(out.readBigUInt64BE(audioTkhd.start + 36), BigInt(expectedAudioDuration));
+  const audioElst = boxesIn(out, audioKids.find((b) => b.type === 'edts').dataStart, audioKids.find((b) => b.type === 'edts').end).find(
+    (b) => b.type === 'elst'
+  );
+  assert.equal(out.readBigUInt64BE(audioElst.start + 16), BigInt(expectedAudioDuration));
+  assert.equal(out.readBigInt64BE(audioElst.start + 24), 1024n);
+});
+
 test('muxFragmentedMp4 rejects invalid or non-fragmented inputs', () => {
   const { video, audio } = muxInputs();
   assert.throws(() => mp4.muxFragmentedMp4(new Uint8Array(0), audio), /Empty/);

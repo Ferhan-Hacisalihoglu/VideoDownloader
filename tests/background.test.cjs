@@ -537,7 +537,7 @@ async function startServer() {
       return;
     }
     const extra = {};
-    if (Buffer.isBuffer(route.body) || typeof route.body === 'string') {
+    if (!route.noContentLength && (Buffer.isBuffer(route.body) || typeof route.body === 'string')) {
       extra['Content-Length'] = String(Buffer.byteLength(route.body));
     }
     res.writeHead(route.status || 200, { 'Content-Type': route.type, ...extra });
@@ -1644,6 +1644,71 @@ test('YouTube page: player info, googlevideo chunks ignored, progressive and mux
 
   const tried = ytMock.requests.filter((r) => r.videoId === 'dQw4w9WgXcQ').map((r) => r.clientName);
   assert.deepEqual(tried, ['IOS_PRODUCER', 'ANDROID_VR'], 'IOS_PRODUCER is primary; legacy IOS is not needed');
+});
+
+test('YouTube download rejects incomplete streams instead of saving a corrupt file', async () => {
+  ytMock.requests = [];
+  ytRoutes = {};
+  const videoBytes = buildFmp4({
+    trackId: 1,
+    handler: 'vide',
+    timescale: 90000,
+    fragments: [{ seq: 1, decodeTime: 0, payload: 'TRUNC-VIDEO' }],
+  });
+  const audioBytes = buildFmp4({
+    trackId: 1,
+    handler: 'soun',
+    timescale: 48000,
+    fragments: [{ seq: 1, decodeTime: 0, payload: 'TRUNC-AUDIO' }],
+  });
+  ytRoutes['/yt/video-trunc.mp4'] = { type: 'video/mp4', body: videoBytes, noContentLength: true };
+  ytRoutes['/yt/audio-trunc.m4a'] = { type: 'audio/mp4', body: audioBytes };
+  ytMock.responder = (body) => {
+    const client = body.context && body.context.client ? body.context.client.clientName : '';
+    if (client !== 'IOS_PRODUCER') {
+      return { playabilityStatus: { status: 'LOGIN_REQUIRED', reason: 'Sign in to confirm you are not a bot' } };
+    }
+    return {
+      playabilityStatus: { status: 'OK' },
+      videoDetails: { videoId: body.videoId, title: 'Truncated Demo', author: 'Demo', lengthSeconds: '10' },
+      streamingData: {
+        formats: [],
+        adaptiveFormats: [
+          {
+            itag: 137,
+            mimeType: 'video/mp4; codecs="avc1.640028"',
+            height: 1080,
+            fps: 30,
+            bitrate: 4000000,
+            // The player metadata promises more bytes than the server delivers.
+            contentLength: String(videoBytes.length + 5000),
+            url: baseUrl + '/yt/video-trunc.mp4',
+          },
+          {
+            itag: 140,
+            mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+            bitrate: 128000,
+            contentLength: String(audioBytes.length),
+            url: baseUrl + '/yt/audio-trunc.m4a',
+          },
+        ],
+      },
+    };
+  };
+
+  const tabId = makeTab();
+  tabUpdated(tabId, { status: 'loading', url: 'https://www.youtube.com/watch?v=fffffffffff' });
+  const item = await waitForItem(
+    tabId,
+    (i) => i.kind === 'youtube' && i.ytInfo && !i.ytInfo.loading && i.ytInfo.formats.length > 0
+  );
+  assert.ok(item.ytInfo.formats.some((f) => f.id === 'mux-137-140'));
+  const before = env.downloads.length;
+  const start = await call({ type: 'startYoutube', tabId, id: item.id, formatId: 'mux-137-140' });
+  assert.equal(start.ok, true);
+  const failed = await waitJob(start.jobId, (j) => j.state === 'error');
+  assert.equal(failed.error, 'network');
+  assert.equal(env.downloads.length, before, 'no truncated file may be handed to downloads');
 });
 
 test('YouTube fallback client, SPA navigation reset and live refusal', async () => {

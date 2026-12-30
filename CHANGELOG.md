@@ -2,6 +2,18 @@
 
 All notable changes to MediaHarbor are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.0.5] - 2026-12-30
+
+### Fixed
+
+- YouTube muxed MP4 downloads could have missing/out-of-sync audio or fail in strict players because the merged audio track's `tkhd.duration` and `edts/elst` segment durations were left in the audio stream's movie timescale (for example 44100) inside a movie using the video timescale (for example 12800), so the container reported the audio track about 3.4x longer than the video. `lib/mp4.js` now rescales audio track/edit-list durations to the movie timescale, sets `mvhd.duration` to the longest track, and supports version 1 `mvhd`/`tkhd`/`elst` boxes.
+- Incomplete YouTube video/audio fetches could be accepted silently when a connection ended early or delivered fewer bytes than announced, producing a truncated or broken file. `fetchStreamBytes` and `fetchStreamBlob` now verify the received byte count against `Content-Length`/the format's expected size and retry as a network error instead of saving incomplete data.
+- Large MP4 downloads now preallocate the announced size directly (up to 1 GB) and avoid per-chunk duplicate copies; the Firefox MV3 background event page is kept alive while a job is downloading, merging or saving so long downloads do not lose their blob URL mid-save.
+
+### Tests
+
+- Added MP4 muxer tests for audio `tkhd`/`elst` timescale rescaling, `mvhd.duration`, and version 1 boxes; added a YouTube integration test that a truncated chunked stream fails without handing a file to the downloads API. 79 tests total.
+
 ## [1.0.4] - 2026-12-27
 
 ### Fixed
