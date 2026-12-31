@@ -1619,7 +1619,7 @@ test('YouTube page: player info, googlevideo chunks ignored, progressive and mux
   const directDone = await waitJob(directStart.jobId, (j) => j.state === 'done');
   assert.equal(directDone.filename, 'YouTube Test Clip - 360p.mp4');
 
-  // Adaptive 1080p: video + audio fetched, muxed into one fragmented MP4.
+  // Adaptive 1080p: video + audio fetched, muxed into one regular MP4.
   const beforeMux = env.downloads.length;
   const muxStart = await call({ type: 'startYoutube', tabId, id: loaded.id, formatId: 'mux-137-140' });
   assert.equal(muxStart.ok, true);
@@ -1636,8 +1636,8 @@ test('YouTube page: player info, googlevideo chunks ignored, progressive and mux
   assert.equal(muxDl.opts.headers, undefined);
   assert.equal(muxDl.opts.saveAs, undefined);
   const muxedBytes = await blobText(muxDl.id);
-  const expected = Buffer.from(mp4Lib.muxFragmentedMp4(videoBytes, audioBytes));
-  assert.ok(muxedBytes.equals(expected), 'saved blob is the valid muxed fMP4');
+  const expected = Buffer.from(mp4Lib.muxMp4(videoBytes, audioBytes));
+  assert.ok(muxedBytes.equals(expected), 'saved blob is the valid muxed MP4');
   emitDownloadChanged(muxDl.id, { state: { current: 'complete' } });
   const muxDone = await waitJob(muxStart.jobId, (j) => j.state === 'done');
   assert.equal(muxDone.state, 'done');

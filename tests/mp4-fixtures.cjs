@@ -72,29 +72,76 @@ function makeInit({
   trackDuration = 0,
   elstEntries = null,
 } = {}) {
+  const stbl = box('stbl', fullBox('stsd', 0, 0, u32(0)));
+  const minf = box('minf', stbl);
   const trakParts = [tkhd(trackId, trackDuration)];
   if (elstEntries) trakParts.push(box('edts', elst(elstEntries)));
-  trakParts.push(box('mdia', mdhd(timescale, trackDuration), hdlr(handler)));
+  trakParts.push(box('mdia', mdhd(timescale, trackDuration), hdlr(handler), minf));
   const trak = box('trak', ...trakParts);
   const moov = box('moov', mvhd(trackId + 1, movieTimescale, movieDuration), box('mvex', trex(trackId)), trak);
   return Buffer.concat([ftyp(), moov]);
 }
 
-function makeFragment({ trackId = 1, seq = 1, decodeTime = 0, payload = Buffer.alloc(0) } = {}) {
-  const tfhd = fullBox('tfhd', 0, 0x020000, u32(trackId)); // default-base-is-moof
-  const tfdtBody = Buffer.alloc(8);
-  tfdtBody.writeBigUInt64BE(BigInt(decodeTime), 0);
-  const tfdt = fullBox('tfdt', 1, 0, tfdtBody);
-  const trun = fullBox('trun', 0, 0, u32(payload.length));
-  const traf = box('traf', tfhd, tfdt, trun);
-  const moof = box('moof', fullBox('mfhd', 0, 0, u32(seq)), traf);
-  const mdat = box('mdat', payload);
-  return Buffer.concat([moof, mdat]);
+/**
+ * Build one moof+mdat fragment. A fragment carries a single sample unless
+ * `samples` is given; each sample is `{ payload, duration, flags, cto }`.
+ */
+function makeFragment({
+  trackId = 1,
+  seq = 1,
+  decodeTime = 0,
+  payload = Buffer.alloc(0),
+  duration = 1000,
+  sampleFlags = 0,
+  cto = null,
+  tfdtVersion = 1,
+  samples = null,
+} = {}) {
+  const list =
+    samples ||
+    [
+      {
+        payload: Buffer.isBuffer(payload) ? payload : Buffer.from(String(payload)),
+        duration,
+        flags: sampleFlags,
+        cto,
+      },
+    ];
+  const normalized = list.map((s) => ({
+    data: Buffer.isBuffer(s.payload) ? s.payload : Buffer.from(String(s.payload)),
+    duration: s.duration == null ? 1000 : s.duration,
+    flags: s.flags || 0,
+    cto: s.cto,
+  }));
+  const mdatPayload = Buffer.concat(normalized.map((s) => s.data));
+  const anyCto = normalized.some((s) => s.cto != null);
+  const trunVersion = normalized.some((s) => s.cto != null && s.cto < 0) ? 1 : 0;
+  const buildMoof = (dataOffset) => {
+    let trunFlags = 0x000001 | 0x000100 | 0x000200 | 0x000400;
+    if (anyCto) trunFlags |= 0x000800;
+    const trunParts = [u32(list.length), u32(dataOffset)];
+    for (const s of normalized) {
+      trunParts.push(u32(s.duration));
+      trunParts.push(u32(s.data.byteLength));
+      trunParts.push(u32(s.flags));
+      if (anyCto) trunParts.push(u32(s.cto || 0));
+    }
+    const tfhd = fullBox('tfhd', 0, 0x020000, u32(trackId));
+    const tfdtBody = Buffer.alloc(tfdtVersion === 1 ? 8 : 4);
+    if (tfdtVersion === 1) tfdtBody.writeBigUInt64BE(BigInt(decodeTime), 0);
+    else tfdtBody.writeUInt32BE(decodeTime >>> 0, 0);
+    const tfdt = fullBox('tfdt', tfdtVersion, 0, tfdtBody);
+    const trun = fullBox('trun', trunVersion, trunFlags, ...trunParts);
+    return box('moof', fullBox('mfhd', 0, 0, u32(seq)), box('traf', tfhd, tfdt, trun));
+  };
+  const probe = buildMoof(0);
+  const moof = buildMoof(probe.length + 8);
+  return Buffer.concat([moof, box('mdat', mdatPayload)]);
 }
 
 /**
  * Build a complete fMP4 file from an init segment and fragment descriptors.
- * fragments: [{ seq, decodeTime, payload }]
+ * fragments: [{ seq, decodeTime, payload, duration, samples, ... }]
  */
 function buildFmp4({ trackId = 1, handler = 'vide', timescale = 90000, fragments = [], ...initOptions } = {}) {
   const parts = [makeInit({ trackId, handler, timescale, ...initOptions })];
@@ -106,6 +153,11 @@ function buildFmp4({ trackId = 1, handler = 'vide', timescale = 90000, fragments
         seq: f.seq == null ? idx + 1 : f.seq,
         decodeTime: f.decodeTime || 0,
         payload,
+        duration: f.duration,
+        sampleFlags: f.sampleFlags,
+        cto: f.cto,
+        tfdtVersion: f.tfdtVersion,
+        samples: f.samples,
       })
     );
   });

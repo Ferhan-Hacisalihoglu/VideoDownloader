@@ -43,7 +43,7 @@ All screenshots are rendered from the real popup and settings UI with fictional 
 - **YouTube video downloads** (watch, Shorts, embed, `youtu.be`, live URLs)
   - Resolves the video shown on the page through YouTube's public InnerTube player endpoint and lists real video formats sorted best first: progressive 360p MP4, adaptive H.264/AAC MP4 up to 1080p, and adaptive WebM (VP9 or AV1 video + Opus audio) for 1440p/4K/8K or whenever no MP4 pairing exists at that resolution. MP4 is preferred when both containers are available at the same resolution for broader player support. The primary `IOS_PRODUCER` client provides reliable H.264/AAC MP4 streams; when the legacy client is available, higher-resolution WebM qualities are merged into the list.
   - Progressive 360p MP4 (video + audio in one file) downloads directly through Firefox's download manager as a valid `.mp4` with sound.
-  - Higher-resolution MP4 formats (480p/720p/1080p) download the H.264 video stream and AAC audio stream with progress and mux them locally into a single fragmented `.mp4` with `lib/mp4.js` — no re-encoding, no external tools.
+  - Higher-resolution MP4 formats (480p/720p/1080p) download the H.264 video stream and AAC audio stream with progress and mux them locally into a single regular (faststart) `.mp4` with `lib/mp4.js` — no re-encoding, no external tools.
   - High-resolution WebM formats (1440p/4K/8K, VP9 preferred over AV1 at the same resolution/fps) are downloaded in bounded Blob batches and muxed locally into one playable `.webm` with `lib/webm.js` (`muxWebmBlobs`), keeping large streams out of a single contiguous JS buffer where possible; an in-memory fallback handles unusual layouts.
   - Raw `googlevideo` range chunks are ignored so broken MP3/audio fragments are never listed or saved.
   - Live broadcasts, DRM-protected, age/region-restricted or otherwise unavailable videos are refused with a clear message instead of saving a broken file.
@@ -74,7 +74,7 @@ All screenshots are rendered from the real popup and settings UI with fictional 
 | `lib/util.js` | Shared pure helpers (URL classification, playlist sniffing, filename building, formatting). Also unit-tested in Node. |
 | `lib/hls.js` | Pure M3U8 parser (master/media playlists, variants, separate audio renditions, keys, IV, byte ranges, DRM detection). Unit-tested in Node. |
 | `lib/ts.js` | Pure MPEG-TS helpers: PAT/PMT inspection and a muxer that combines separate video/audio TS renditions into one program. Unit-tested in Node. |
-| `lib/mp4.js` | Pure fragmented MP4 helpers: box parser and a muxer that combines a video-only and an audio-only fMP4 (merged `moov`, renumbered track IDs, interleaved fragments) into one playable `.mp4`. Unit-tested in Node. |
+| `lib/mp4.js` | Pure MP4 helpers: box parser and a muxer that combines a video-only and an audio-only fMP4 (merged `moov`, renumbered track IDs, sample tables, decode-time interleaved media in a single `mdat`) into one standard faststart `.mp4`. Unit-tested in Node. |
 | `lib/webm.js` | Pure WebM/Matroska helpers (`MHWebM`): EBML element parser, sync muxer that merges VP9/AV1 video + Opus audio WebM tracks and interleaves clusters, and async Blob-slice muxer (`muxWebmBlobs`) for memory-efficient high-resolution YouTube output. Unit-tested in Node. |
 | `lib/youtube.js` | Pure YouTube helpers: URL/video-ID parsing, googlevideo chunk filtering, InnerTube player request builder and player-response parser (direct 360p, adaptive H.264/AAC MP4 and VP9/AV1 + Opus WebM format lists, live/DRM/unavailable detection). Unit-tested in Node. |
 | `_locales/` | English and Turkish strings. |
@@ -109,7 +109,7 @@ npm start           # launches Firefox with the extension loaded temporarily
 npm run screenshots # optional: regenerate listing screenshots (needs a local Firefox)
 ```
 
-`npm test` covers the pure helpers, the M3U8 parser, the MPEG-TS, fragmented-MP4 and WebM muxers and the YouTube helpers, localization completeness, and an integration suite that runs `background.js` against a mocked WebExtension API and a local HTTP server serving HLS playlists (including an AES-128 encrypted stream, byte-range and fMP4 playlists, a DRM-flagged stream, a mislabeled `.txt` playlist behind a Referer check with separate audio tracks that are muxed, and iframe/Referer handling) and mocked YouTube player responses with progressive, muxed MP4 and 4K WebM downloads (including googlevideo chunk filtering, client fallback, SPA navigation, live refusal and sanitized format data).
+`npm test` covers the pure helpers, the M3U8 parser, the MPEG-TS, MP4 and WebM muxers and the YouTube helpers, localization completeness, and an integration suite that runs `background.js` against a mocked WebExtension API and a local HTTP server serving HLS playlists (including an AES-128 encrypted stream, byte-range and fMP4 playlists, a DRM-flagged stream, a mislabeled `.txt` playlist behind a Referer check with separate audio tracks that are muxed, and iframe/Referer handling) and mocked YouTube player responses with progressive, muxed MP4 and 4K WebM downloads (including googlevideo chunk filtering, client fallback, SPA navigation, live refusal and sanitized format data).
 
 Or load it manually: open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on…** → select `manifest.json`.
 
@@ -127,7 +127,7 @@ The add-on ID `mediaharbor@users.noreply.github.com` in `manifest.json` is the p
 ## Build and publish
 
 ```bash
-npm run build                  # creates web-ext-artifacts/mediaharbor-1.0.5.zip
+npm run build                  # creates web-ext-artifacts/mediaharbor-1.0.6.zip
 ```
 
 - **Publishing checklists:** [docs/publishing.md](docs/publishing.md) (English) · [docs/publishing.tr.md](docs/publishing.tr.md) (Türkçe)
@@ -177,6 +177,7 @@ MIT — see [LICENSE](LICENSE). You are free to fork, rebrand and publish your o
 MediaHarbor, web sayfalarındaki video, ses dosyaları, HLS yayınları ve YouTube videolarını algılayan ve tarayıcınızda yerel olarak indiren ücretsiz, açık kaynaklı bir Firefox eklentisidir. Kalite seçimi, AES-128 şifreli HLS desteği, sessiz bozuk parçalar yerine gerçek video dosyası indiren YouTube desteği ve indirme yöneticisi içerir. DRM korumalı yayınlar ve canlı yayınlar reddedilir; hiçbir veri toplanmaz.
 
 - YouTube videoları artık gerçek video biçiminde indirilir: 360p MP4 (ses + görüntü) doğrudan kaydedilir; 480p/720p/1080p H.264 video ve AAC ses akışları indirilip tarayıcıda tek `.mp4` dosyasında birleştirilir. Birincil `IOS_PRODUCER` istemcisi güvenilir MP4 akışlarını sağlar; eski istemci hâlâ kullanılabilir WebM döndürdüğünde 1440p/4K/8K ya da aynı çözünürlükte MP4 eşleşmesi olmayan videolar için VP9 (tercih edilir) veya AV1 video + Opus ses içeren WebM akışları da eklenir. Bu akışlar sınırlı boyutlu Blob grupları hâlinde alınıp `lib/webm.js` içindeki eşzamansız Blob birleştiriciyle tek `.webm` dosyasına dönüştürülür. Aynı çözünürlükte hem MP4 hem WebM varsa daha geniş oynatıcı uyumluluğu için MP4 tercih edilir. Ham `googlevideo` parçaları listelenmez; canlı, DRM'li veya erişilemeyen videolar bozuk dosya kaydetmek yerine açık bir mesajla reddedilir.
+- 1.0.6 ile birlikte: YouTube uyarlanabilir MP4 indirmeleri artık parçalı (fMP4) yerine tek parça, standart (faststart) bir `.mp4` olarak birleştirilir; böylece VLC gibi oynatıcılarda ses kesilmesi ve görüntü bozulması yaşanmaz.
 - 1.0.1 ile birlikte: sayfa/iframe URL'si eklentinin kendi isteklerinde `Referer` olarak gönderilir; tüm çerçevelerde ve açık shadow DOM'larda algılama yapılır; `.txt` gibi yanıltıcı adreslerdeki HLS/DASH listeleri içerikten tanınır; ayrı ses parçaları (`#EXT-X-MEDIA:TYPE=AUDIO`, MPEG-TS) video ile tek dosyada birleştirilir.
 - Kurulum (AMO): <https://addons.mozilla.org/firefox/addon/mediaharbor-video-downloader/>
 - Türkçe yayınlama adımları: [docs/publishing.tr.md](docs/publishing.tr.md)

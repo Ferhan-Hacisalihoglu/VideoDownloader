@@ -1496,7 +1496,7 @@ async function handleStartYoutube(tabId, itemId, formatId, hintTitle) {
   if (typeof fmt.videoUrl !== 'string' || typeof fmt.audioUrl !== 'string') return { ok: false, error: 'unsupported' };
   if (isWebm) {
     if (!MHWebM || typeof MHWebM.muxWebmBlobs !== 'function') return { ok: false, error: 'unsupported' };
-  } else if (!MHMP4 || typeof MHMP4.muxFragmentedMp4Parts !== 'function') {
+  } else if (!MHMP4 || typeof MHMP4.muxMp4Parts !== 'function') {
     return { ok: false, error: 'unsupported' };
   }
 
@@ -1800,7 +1800,7 @@ async function runYouTubeMuxJob(job, fmt, filename) {
 
       let parts;
       try {
-        parts = MHMP4.muxFragmentedMp4Parts(videoBytes, audioBytes);
+        parts = MHMP4.muxMp4Parts(videoBytes, audioBytes);
       } catch (e) {
         throw new JobError('unsupported');
       }

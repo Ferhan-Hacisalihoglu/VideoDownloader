@@ -1,7 +1,7 @@
 # AMO listing kit
 
 Copy-paste content for the [addons.mozilla.org (AMO) developer hub](https://addons.mozilla.org/developers/).
-Everything here matches version 1.0.5 of the extension.
+Everything here matches version 1.0.6 of the extension.
 
 ## At a glance
 
@@ -9,7 +9,7 @@ Everything here matches version 1.0.5 of the extension.
 | --- | --- |
 | Add-on name | `MediaHarbor – Video Downloader` |
 | Add-on ID (already in `manifest.json`) | `mediaharbor@users.noreply.github.com` — permanent, do not change it after the first submission |
-| Version | `1.0.5` |
+| Version | `1.0.6` |
 | License | MIT License |
 | Primary category | **Download Management** |
 | Secondary category | **Photos, Music & Videos** |
@@ -21,7 +21,7 @@ Everything here matches version 1.0.5 of the extension.
 | Source code / license link | `https://github.com/Ferhan-Hacisalihoglu/VideoDownloader` |
 | Data collection | None — `data_collection_permissions.required = ["none"]` is already declared in the manifest |
 | Compatibility | Firefox 142+ on desktop (Windows, macOS, Linux) |
-| Required add-on file | `web-ext-artifacts/mediaharbor-1.0.5.zip` (from `npm run build`) |
+| Required add-on file | `web-ext-artifacts/mediaharbor-1.0.6.zip` (from `npm run build`) |
 
 ## Screenshots (upload in this order)
 
@@ -59,7 +59,7 @@ MediaHarbor is a free, open-source Firefox extension that finds videos, audio fi
 ### What it does
 
 - Detects HTML5 video and audio players (including players inside iframes and open shadow roots), direct media files (MP4, WebM, MOV, MKV, MP3, M4A, OGG, FLAC…), and HLS playlists (.m3u8, or playlists recognized by content even when served under another extension or content type such as .txt / text/plain).
-- Downloads YouTube videos as real MP4 or WebM files: progressive 360p MP4 with sound is saved directly, higher MP4 resolutions (480p/720p/1080p) download H.264 video and AAC audio streams and mux them into one fragmented MP4 locally, and when the legacy player client still offers WebM streams, 1440p/4K/8K or WebM-only resolutions download VP9/AV1 video and Opus audio streams and mux them into one playable WebM locally (VP9 preferred over AV1 at the same resolution; MP4 kept when both containers exist at that resolution). WebM streams are downloaded in bounded Blob batches and muxed asynchronously to reduce peak memory. Raw googlevideo chunks are never listed as files. Live, DRM-protected or unavailable videos are refused with a clear message.
+- Downloads YouTube videos as real MP4 or WebM files: progressive 360p MP4 with sound is saved directly, higher MP4 resolutions (480p/720p/1080p) download H.264 video and AAC audio streams and mux them into one standard faststart MP4 locally, and when the legacy player client still offers WebM streams, 1440p/4K/8K or WebM-only resolutions download VP9/AV1 video and Opus audio streams and mux them into one playable WebM locally (VP9 preferred over AV1 at the same resolution; MP4 kept when both containers exist at that resolution). WebM streams are downloaded in bounded Blob batches and muxed asynchronously to reduce peak memory. Raw googlevideo chunks are never listed as files. Live, DRM-protected or unavailable videos are refused with a clear message.
 - Lets you pick the resolution and bitrate from HLS master playlists and the resolution/container from YouTube formats.
 - Downloads HLS streams itself: segments are fetched in parallel, AES-128 encrypted streams are decrypted and the result is saved as one .ts (MPEG-TS) or .mp4 (fMP4) file. EXT-X-BYTERANGE and EXT-X-MAP init segments are supported. Separate audio renditions (EXT-X-MEDIA:TYPE=AUDIO) are downloaded and muxed with the video into a single MPEG-TS program.
 - When the extension fetches playlists, keys or segments itself, it forwards the URL of the page or embed frame where the media was found as the HTTP Referer header, so CDNs with hotlink protection work. Requests made by the web page itself are never modified.
@@ -143,7 +143,7 @@ Thanks for reviewing MediaHarbor! This is a free, open-source (MIT) Firefox exte
 WHAT IT DOES
 The extension lists <video>/<audio> sources (in the page and its iframes, including open shadow roots), direct media files (video/audio responses, including extension-less XHR media), HLS playlists (.m3u8 or playlists sniffed as #EXTM3U when served with a misleading content type) and DASH manifests (.mpd or sniffed <MPD) for the current tab. Users can download direct files and HLS streams (including AES-128 encrypted, fMP4 and byte-range playlists) with a built-in local HLS downloader. Separate MPEG-TS audio renditions (EXT-X-MEDIA:TYPE=AUDIO) are downloaded and muxed with the video variant into one TS program by the extension's own muxer (lib/ts.js); HLS fMP4 streams with separate audio are refused as unsupported. DRM-protected streams and live HLS streams are refused; DASH is listed for reference only.
 
-On a YouTube video page, the extension sends the viewed video's ID to YouTube's public player endpoint (youtube.com/youtubei/v1/player) to read the available formats, hides the raw googlevideo range chunks the page requests, and lists one YouTube card with real MP4/WebM formats. The primary IOS_PRODUCER client supplies reliable H.264/AAC MP4 URL; a second legacy-client request enriches the list with higher WebM qualities when available. Progressive 360p (video + audio) is downloaded directly through Firefox's downloads API. Higher MP4 qualities (up to 1080p H.264 + AAC) fetch the two adaptive fMP4 streams and are muxed locally into one fragmented MP4 by the extension's own pure-JS muxer (lib/mp4.js). WebM qualities (1440p/4K/8K, VP9/AV1 video + Opus audio) fetch the two adaptive WebM streams in bounded Blob batches and are muxed locally into one WebM by the extension's own pure-JS WebM muxer (lib/webm.js), using Blob slices asynchronously to reduce peak memory; MP4 is preferred when both containers exist at the same resolution. Live, DRM-protected, restricted or unavailable videos are refused with a clear message. No signature deciphering, PO-token bypass or DRM circumvention is implemented.
+On a YouTube video page, the extension sends the viewed video's ID to YouTube's public player endpoint (youtube.com/youtubei/v1/player) to read the available formats, hides the raw googlevideo range chunks the page requests, and lists one YouTube card with real MP4/WebM formats. The primary IOS_PRODUCER client supplies reliable H.264/AAC MP4 URL; a second legacy-client request enriches the list with higher WebM qualities when available. Progressive 360p (video + audio) is downloaded directly through Firefox's downloads API. Higher MP4 qualities (up to 1080p H.264 + AAC) fetch the two adaptive fMP4 streams and are muxed locally into one standard faststart MP4 by the extension's own pure-JS muxer (lib/mp4.js). WebM qualities (1440p/4K/8K, VP9/AV1 video + Opus audio) fetch the two adaptive WebM streams in bounded Blob batches and are muxed locally into one WebM by the extension's own pure-JS WebM muxer (lib/webm.js), using Blob slices asynchronously to reduce peak memory; MP4 is preferred when both containers exist at the same resolution. Live, DRM-protected, restricted or unavailable videos are refused with a clear message. No signature deciphering, PO-token bypass or DRM circumvention is implemented.
 
 PERMISSIONS
 - downloads: saves detected files through Firefox's download manager (direct URLs, YouTube progressive URLs and finished HLS/YouTube blobs).
@@ -168,7 +168,7 @@ HOW TO TEST
 7. Referer / separate audio fixtures can be reproduced locally with npm test: the integration server has a Referer-protected, text/plain playlist behind an iframe-style page URL with two EXT-X-MEDIA audio renditions; the job must pick the default rendition and mux it into one TS file.
 
 AUTOMATED TESTS (reproducible locally)
-The repository's npm test suite (76 tests) runs the background script against a mocked WebExtension API and a local HTTP server. It downloads and decrypts an AES-128 encrypted HLS stream, handles EXT-X-BYTERANGE and fMP4 EXT-X-MAP init segments, verifies quality selection and cancellation, checks that DRM and live streams are refused, sniffs a mislabeled playlist, verifies that Referer is injected only into the extension's own fetches and that YouTube Origin is rewritten for the extension's own player request only, muxes a separate-audio TS stream (checking PAT/PMT, PID remapping and PTS/DTS interleaving), tests iframe/top-frame and bfcache handling, verifies YouTube detection from page messages/tab updates/popup hints, googlevideo chunk filtering, IOS_PRODUCER priority with legacy-client fallback and WebM enrichment, SPA navigation, progressive direct download, adaptive video+audio muxed MP4 blob output, 4K WebM VP9+Opus muxed blob output, live refusal including live HLS manifests and sanitized format data, and validates both locales and all UI message keys. The MPEG-TS muxer, fMP4 muxer, WebM muxer, M3U8 and YouTube helpers have their own unit tests.
+The repository's npm test suite (82 tests) runs the background script against a mocked WebExtension API and a local HTTP server. It downloads and decrypts an AES-128 encrypted HLS stream, handles EXT-X-BYTERANGE and fMP4 EXT-X-MAP init segments, verifies quality selection and cancellation, checks that DRM and live streams are refused, sniffs a mislabeled playlist, verifies that Referer is injected only into the extension's own fetches and that YouTube Origin is rewritten for the extension's own player request only, muxes a separate-audio TS stream (checking PAT/PMT, PID remapping and PTS/DTS interleaving), tests iframe/top-frame and bfcache handling, verifies YouTube detection from page messages/tab updates/popup hints, googlevideo chunk filtering, IOS_PRODUCER priority with legacy-client fallback and WebM enrichment, SPA navigation, progressive direct download, adaptive video+audio muxed MP4 blob output, 4K WebM VP9+Opus muxed blob output, live refusal including live HLS manifests and sanitized format data, and validates both locales and all UI message keys. The MPEG-TS muxer, MP4 muxer, WebM muxer, M3U8 and YouTube helpers have their own unit tests.
 
 NOTES
 - DRM circumvention and live-stream recording are intentionally not implemented; DRM and live streams are refused and clearly labelled in the UI.

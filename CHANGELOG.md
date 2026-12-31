@@ -2,6 +2,17 @@
 
 All notable changes to MediaHarbor are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.0.6] - 2026-12-31
+
+### Fixed
+
+- YouTube adaptive MP4 downloads (480p/720p/1080p H.264 + AAC) could play in VLC with sound only in part of the video and with visual corruption. The merged file was a fragmented MP4 whose `moof`/`mdat` layout VLC's fragmented demuxer ran behind the playback clock (logged `Fragment sequence discontinuity`, `STTS table of 0 entries`, hundreds of `buffer too late: dropped` audio buffers and `More than 100 late frames` video drops). `lib/mp4.js` now remuxes the two fMP4 inputs into one regular, non-fragmented faststart MP4: it reads every `moof`/`traf`/`tfhd`/`tfdt`/`trun` sample table, writes standard `stts`/`ctts`/`stss`/`stsc`/`stsz`/`stco` (or `co64` over 4 GB) boxes, preserves the codec boxes (`stsd`), rescales audio track/edit-list durations to the movie timescale, sets `mvhd.duration` to the longest track, and interleaves the media bytes by decode time in a single `mdat` after `moov`. Version 0/1 `mvhd`/`tkhd`/`mdhd`/`elst`/`tfdt`, numbered composition offsets (signed `ctts` v1), sample flags/sync samples and 32/64-bit `mdat` headers are supported; invalid or non-fragmented inputs are rejected. Verified on the reported video and two longer 1080p streams: ffmpeg decodes each file start to finish with exit 0, VLC 3.0.24 plays them without late/dropped buffers or frames, and VLC's decoded audio is identical to the 1.0.5 output.
+- Background mux jobs now call `MHMP4.muxMp4Parts` instead of the fragmented muxer.
+
+### Tests
+
+- Reworked the synthetic fMP4 fixtures to carry complete `minf`/`stbl`/`trun` sample tables and replaced the fragmented-muxer tests with regular-MP4 muxer tests: faststart layout, interleaved media order, `stco` offsets, track ID renumbering, audio duration/edit-list rescaling, version 1 boxes, `ctts`/`stss`/sample flags, negative composition offsets, and invalid input rejection. 82 tests total.
+
 ## [1.0.5] - 2026-12-30
 
 ### Fixed

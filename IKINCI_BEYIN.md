@@ -1,11 +1,11 @@
 # MediaHarbor – İkinci Beyin
 
 > Bu dosya projenin kalıcı hafızasıdır. Büyük değişikliklerden sonra güncel tutulur.
-> Son güncelleme: 2026-12-30
+> Son güncelleme: 2026-12-31
 
 ## Proje özeti
 
-- **Ürün:** MediaHarbor – Firefox (Manifest V3, Firefox 142+) için açık kaynak video/ses indirici eklenti. Güncel sürüm: **1.0.5**.
+- **Ürün:** MediaHarbor – Firefox (Manifest V3, Firefox 142+) için açık kaynak video/ses indirici eklenti. Güncel sürüm: **1.0.6**.
 - **Konum:** `C:\Projects\Other\VideoDownloader`
 - **Teknoloji:** Düz JavaScript (classic script, build adımı yok, çalışma zamanı bağımlılığı yok), WebExtension API'leri, Node.js testleri (`node --test`), `web-ext lint/build`.
 - **Temel ilkeler:** Tamamen yerel işlem, uzaktan kod yok, analitik/izleme yok, DRM atlatma yok, canlı yayın kaydı yok. Arayüz dilleri: İngilizce + Türkçe (`_locales/en`, `_locales/tr`); iki dosyada anahtar seti aynı olmalı (`tests/locales.test.cjs`).
@@ -20,7 +20,7 @@
 | `lib/util.js` | URL sınıflandırma, playlist sniffing, dosya adı üretme, biçimlendirme. |
 | `lib/hls.js` | M3U8 ayrıştırma (master/media, varyantlar, ses rendition'ları, AES-128 anahtar/IV, byte-range, DRM). |
 | `lib/ts.js` | MPEG-TS inceleme + ayrı video/ses TS akışlarını tek programa birleştiren muxer (`MHTS`). |
-| `lib/mp4.js` | fMP4 kutu ayrıştırıcı + video-only ve audio-only fMP4'leri tek oynatılabilir fMP4'te birleştiren muxer (`MHMP4`). Ses `tkhd`/`elst` sürelerini film timescale'ine ölçekler, `mvhd.duration`'ı en uzun track'e göre ayarlar, v0/v1 kutu sürümlerini destekler. |
+| `lib/mp4.js` | fMP4 kutu ayrıştırıcı + video-only ve audio-only fMP4'leri tek parça, standart (faststart) MP4'e dönüştüren muxer (`MHMP4.muxMp4Parts`/`muxMp4`). `moof`/`trun` örneklerinden `stts`/`ctts`/`stss`/`stsc`/`stsz`/`stco` tabloları üretir, örnekleri decode zamanına göre tek `mdat`'ta harmanlar, ses `tkhd`/`elst` sürelerini film timescale'ine ölçekler, `mvhd.duration`'ı en uzun track'e göre ayarlar, v0/v1 kutu sürümlerini destekler. |
 | `lib/webm.js` | **Yeni:** EBML/WebM ayrıştırıcı + VP9/AV1 video ve Opus ses WebM'lerini tek dosyada birleştiren eşzamanlı (`muxWebmParts`/`muxWebm`) ve Blob dilimleriyle çalışan eşzamansız (`muxWebmBlobs`) muxer (`MHWebM`). |
 | `lib/youtube.js` | **Yeni:** YouTube URL/video kimliği ayrıştırma, `googlevideo` parça filtresi, InnerTube player isteği ve yanıt ayrıştırıcı (`MHYT`); MP4 (H.264/AAC) ve WebM (VP9/AV1 + Opus) biçim seçimi, canlı/DRM/erişilemez durumları. |
 | `options/` | Ayarlar: ses göster, minimum boyut, her zaman kaydetme penceresi. |
@@ -56,15 +56,16 @@ YouTube web oynatıcısı SABR/UMP ve `googlevideo` aralık (`Range`) parçalar�
    - `live` (`videoDetails.isLive === true`, `LIVE_STREAM`, `liveBroadcastDetails.isLiveNow`; bitmiş yayınların `isLiveContent: true` olması indirmeyi engellemez). Canlı yanıt `streamingData.hlsManifestUrl` içeriyorsa `video.live=true, hlsUrl` döner; `background` bunu canlı öğe olarak işaretler, indirme düğmesini gizler ve indirmeyi `live` hatasıyla reddeder. HLS manifest yoksa doğrudan `live` hatası döner. `drm` (reason içinde drm/widevine/playready/fairplay/protected) ve `unavailable`/`unsupported` durumları ayrılır.
 4. **İndirme (`startYoutube`):**
    - **Direct:** `downloads.download({ url, filename: "<Başlık> - 360p.mp4", conflictAction:'uniquify' })`; başlık/Referer başlığı eklenmez. İş `downloads.onChanged` ile `done`/`error`/`canceled` olur.
-   - **MP4 mux:** `runYouTubeMuxJob` video ve ses URL'lerini paralel `fetchStreamBytes` (`ReadableStream`, `job.bytes/total`, % ilerleme; ağ hatalarında 2 yeniden deneme) ile indirir, ardından `MHMP4.muxFragmentedMp4Parts(videoBytes, audioBytes)` çalışır; `Blob` + `URL.createObjectURL` ile `<Başlık> - 1080p.mp4` olarak kaydedilir. Her iki stream yolu da `Content-Length` veya `contentLength` beklenen boyutla karşılaştırır; eksik veri `network` hatasıyla yeniden denenir ve bozuk dosya kaydedilmez.
+   - **MP4 mux:** `runYouTubeMuxJob` video ve ses URL'lerini paralel `fetchStreamBytes` (`ReadableStream`, `job.bytes/total`, % ilerleme; ağ hatalarında 2 yeniden deneme) ile indirir, ardından `MHMP4.muxMp4Parts(videoBytes, audioBytes)` çalışır; `Blob` + `URL.createObjectURL` ile `<Başlık> - 1080p.mp4` olarak kaydedilir. Her iki stream yolu da `Content-Length` veya `contentLength` beklenen boyutla karşılaştırır; eksik veri `network` hatasıyla yeniden denenir ve bozuk dosya kaydedilmez.
    - **WebM mux:** `fetchStreamBlob` akışı 8 MB'lık gruplar hâlinde tarayıcı yönetimli `Blob` parçalarına sıkıştırır (Firefox bunları diske taşırabilir); `MHWebM.muxWebmBlobs(videoBlob, audioBlob)` video kümelerini Blob dilimleri olarak korur, ses kümelerini tek tek yamalar ve zaman koduyla harmanlar. Olağandışı WebM düzenlerinde bellekte `muxWebmParts` yedeğine düşer. Çıktı `video/webm` olarak `<Başlık> - 2160p.webm` adıyla kaydedilir.
    - Hata kodları popup `ERROR_KEYS` ile çevrilir; hata durumunda dosya kaydedilmez; blob URL indirme tamamlanınca iptal edilir. İş `downloading/merging/saving` durumundayken 15 saniyelik `runtime.getPlatformInfo()` keep-alive event page'in askıya alınmasını engeller.
-5. **MP4 muxer (`muxFragmentedMp4Parts`):**
-   - Video fMP4'ün `ftyp` + `moov`'u temel alınır; ses `trak`'ı video `trak`'ından sonra eklenir.
-   - Çakışan ses `track_ID`'si yeniden numaralandırılır (`tkhd`), `mvhd.next_track_ID` güncellenir, ses `trex`'i `mvex`'e eklenir, ses `tfhd`'leri yeni kimlikle yamalanır.
-   - Ses `tkhd.duration` ve `edts/elst` segment süreleri sesin giriş film timescale'inden video `mvhd` film timescale'ine ölçeklenir (`media_time` medya timescale'inde kalır); track süresi `elst` toplamından, yoksa `mdhd`/`tkhd` süresinden hesaplanır; `mvhd.duration` en uzun track'in süresidir. v0 ve v1 kutu ofsetleri desteklenir.
-   - `sidx` kutuları atılır; her `moof` + takip eden `mdat` çifti bir parça olarak, `tfdt` çözme zamanı / `mdhd` timescale ile normalize edilerek sıraya sokulur; `mfhd` sıra numaraları yeniden verilir.
-   - Gerçek YouTube akışları (itag 160/140) ile doğrulandı: `tfhd` bayraklarında `default-base-is-moof` (0x020000) var, parçalar `moof`'a göre konumlandığı için yeniden sıralama güvenli.
+5. **MP4 muxer (`muxMp4Parts`/`muxMp4`):**
+   - Girişlerin her `moof`/`traf`/`tfhd`/`tfdt`/`trun` kutusu okunur; örnek süreleri/boyutları/bayrakları/kompozisyon ofsetleri (`trex` varsayılanları dâhil) çıkarılır. `tfhd` `base-data-offset` ve `default-base-is-moof` (0x020000) konumlandırması desteklenir; geçersiz/eksik örnek verisi hata verir.
+   - Her track için standart `stts`, `ctts` (negatif ofset varsa v1), `stss` (video senkron örnekleri; `sample_flags` 0x10000), `stsc`, `stsz`, `stco` (4 GB üstünde `co64`) tabloları yazılır; `stsd` ve diğer kodlama kutuları korunur.
+   - Video `trak`'ı ve ses `trak`'ı tek `moov`'da birleştirilir; çakışan ses `track_ID`'si yeniden numaralandırılır (`tkhd`), `mvhd.next_track_ID` güncellenir; `mvex` çıkarılır. Çıktı `ftyp` + `moov` + tek `mdat` (faststart) düzenindedir.
+   - Ses `tkhd.duration` ve `edts/elst` segment süreleri sesin giriş film timescale'inden video `mvhd` film timescale'ine ölçeklenir (`media_time` medya timescale'inde kalır); track süresi `elst` toplamından, yoksa `mdhd`/`tkhd` süresinden hesaplanır; `mvhd.duration` en uzun track'in süresidir. v0 ve v1 `mvhd`/`tkhd`/`mdhd`/`elst`/`tfdt` ofsetleri desteklenir.
+   - Örnekler video/ses chunk'ları decode zamanına göre (eşitlikte video önce) sıralanıp tek `mdat`'a yazılır; chunk ofsetleri `ftyp+moov+mdat` başlığı kadar kaydırılır. Giriş tamponları değiştirilmez (Node `Buffer` dilimleri kopyalanır).
+   - Gerçek YouTube akışları (itag 137/140, 160/140, 299/140) ile doğrulandı: `tfhd` bayraklarında `default-base-is-moof` var; `trun` veri ofseti `moof` boyu + 8. Çıktı ffmpeg'de baştan sona hatasız çözülür ve VLC 3.0.24'te gecikmeli/düşen ses veya video karesi olmadan oynar.
 6. **WebM muxer (`MHWebM`):**
    - Video WebM'un EBML başlığı ve Info'su korunur; iki `TrackEntry` tek `Tracks` altında birleştirilir, ses parça numarası 2'ye (veya video hangi numaradaysa ondan farklıya) yeniden verilir, `TrackUID` çakışması giderilir.
    - Ses `Cluster`'larındaki `SimpleBlock`/`Block` parça numaraları yamalanır; video ve ses kümeleri zaman koduna göre harmanlanır; `BlockGroup` ve bilinmeyen üst düzey öğeler korunur.
@@ -72,6 +73,7 @@ YouTube web oynatıcısı SABR/UMP ve `googlevideo` aralık (`Range`) parçalar�
 
 ### Doğrulanan gerçek YouTube davranışı (Aralık 2026)
 
+- **31 Aralık 2026 – 1.0.6 VLC uyumluluğu (standart MP4):** Kullanıcının 1.0.5 ile indirdiği `Amazing 3D Tools Built Around One idea - 1080p.mp4` (`XCMCPaleBx4`, 534 sn) dosyası kaynak akışlarla bayt bayt aynıydı ve ffmpeg'de hatasız çözülüyordu; ancak VLC 3.0.24'te gerçek zamanlı oynatımda fragmanlı MP4 demux yolu `Fragment sequence discontinuity detected 1 != 0`, `STTS table of 0 entries`, yüzlerce `buffer too late: dropped` ses ve `More than 100 late frames, dropping frame` video uyarısı üretiyordu (sesin büyük kısmı düşüyor, görüntü bozuluyordu). Aynı dosyanın ffmpeg ile fragmansız MP4'e remux edilmiş hâli ve yeni `muxMp4` çıktısı VLC'de temiz oynadı; VLC'nin çözdüğü PCM ses eski dosyayla birebir aynıydı (MD5 eşit). `XCMCPaleBx4`, `b7wsiWvZocU` (1778 sn) ve `m1080` (349 sn) akışlarında ffmpeg tam çözme exit 0, VLC'de late/drop uyarısı 0.
 - **30 Aralık 2026 – 1.0.5 ses süresi / bütünlük düzeltmesi:** `m1080-muxed.mp4` dosyasında ses `tkhd.duration` 15416320 (44100 timescale) olarak kalmış, 12800 film timescale'inde 1204.4 sn (gerçek 349.576 sn) görünüyordu. Ölçekleme sonrası ses `tkhd.duration` ve `mvhd.duration` 4474578 oldu; ffmpeg hatasız çözdü. Stream indirmeleri artık `Content-Length`/`contentLength` doğrulaması yapar; eksik veri kaydedilmez.
 - **27 Aralık 2026 – 1080p MP4 403 hatası:** Bildirilen iki videoda (`MEz3HaqPcV0`, `G1T2ihl8TBc`) eski `ANDROID_VR` istemcisi `LOGIN_REQUIRED` döndürdü; eski `IOS` istemcisi biçim döndürse de `googlevideo` URL'leri tam `GET` ve birçok `Range` isteğine `403 Forbidden` verdi (küçük aralıklar 206 dönüyordu, bu yüzden popup biçimleri gösteriyor ama 1080p mux indirmesi `http` hatasıyla bitiyordu). `IOS_PRODUCER` (`clientVersion: 0.147.945`, yalnızca H.264/AAC MP4) düz InnerTube isteğiyle aynı videolarda tam `GET` için `200 OK` döndü; Firefox eklenti arka planındaki gerçek `fetch` ile de doğrulandı. Bu yüzden birincil istemci `IOS_PRODUCER` yapıldı; `ANDROID_VR` yalnızca başarılıysa WebM ekler, `IOS` son yedektir.
 - `ANDROID_VR` istemcisi `dQw4w9WgXcQ` için biçimler: 1080p (137+140), 720p (136+140), 480p (135+140), 360p direct-18, 240p (133+140), 144p (160+140). Uyarlanabilir URL'lere tam `GET` 200 döndürdü; `content-length` `contentLength` ile eşleşti, `range=` parametresi yoktu. Progressive biçimde `contentLength` yok; `approxDurationMs` ve `bitrate` var.
@@ -89,10 +91,10 @@ YouTube web oynatıcısı SABR/UMP ve `googlevideo` aralık (`Range`) parçalar�
 ## Test durumu
 
 - Komutlar: `npm test` (node --test), `npm run lint` (`web-ext lint`).
-- Son doğrulama: **79 test geçti**, lint **0 hata / 0 uyarı**.
+- Son doğrulama: **82 test geçti**, lint **0 hata / 0 uyarı**.
 - Test dosyaları:
   - `tests/mp4-fixtures.cjs`: sentetik fMP4 init/fragment üretici.
-  - `tests/mp4.test.cjs`: 32/64-bit kutu başlıkları, birleştirme, kimlik yamaları, parça sıralaması, ses `tkhd`/`elst` timescale ölçekleme, `mvhd.duration`, v1 kutular, hatalı girdiler.
+  - `tests/mp4.test.cjs`: 32/64-bit kutu başlıkları, düzenli faststart MP4 düzeni, örnek tabloları (`stts`/`ctts`/`stss`/`stsc`/`stsz`/`stco`), decode zamanına göre harmanlama, kimlik yamaları, ses `tkhd`/`elst` timescale ölçekleme, `mvhd.duration`, v0/v1 kutular, negatif kompozisyon ofseti, hatalı girdiler.
   - `tests/webm-fixtures.cjs`: sentetik WebM (EBML/Tracks/Cluster/SimpleBlock/BlockGroup) üretici.
   - `tests/webm.test.cjs`: küme harmanlama, parça numarası yamalama, `BlockGroup`, eşzamanlı/eşzamansız bayt eşitliği, sıfır dışı Blob dilimleri, hatalı girdiler.
   - `tests/youtube.test.cjs`: URL ayrıştırma, parça filtresi, InnerTube isteği, biçim listesi/sıralama, `IOS_PRODUCER` birincil istemcisi, WebM zenginleştirme birleştirme, MP4/WebM seçimi, canlı HLS manifesti, canlı/DRM/erişilemez ve bitmiş canlı yayın durumları.
